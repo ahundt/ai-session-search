@@ -31,11 +31,15 @@ only transcripts that changed.
    placed.
 
    To remove what an earlier release set up for harnesses you do not use, run
-   `aise integrations uninstall --keep-aliases` with a `--client` for each of them (`gemini`,
-   `antigravity`, `pi`, `prime-agent`). Then delete the directories install detects them by:
-   `~/.pi` for Pi, `~/.prime` for Prime Agent, `~/.gemini/config` and `~/.gemini/antigravity-cli`
-   for Antigravity, and `~/.gemini` for Gemini. Because Antigravity's directories sit inside
-   `~/.gemini`, keeping Antigravity also keeps Gemini set up.
+   `aise integrations uninstall --keep-aliases` with a `--client` for each of them (`codex`,
+   `gemini`, `antigravity`, `pi`, `prime-agent`). Pass `codex` if you do not use Codex even when
+   it was never installed: earlier releases could record it as a user of the shared
+   `~/.agents/skills` link, which keeps that link in place. Then delete the directories install
+   detects those harnesses by, if aise created them: `~/.pi` for Pi, `~/.prime` for Prime Agent,
+   and `~/.gemini/config` and `~/.gemini/antigravity-cli` for Antigravity. Delete `~/.gemini` for
+   Gemini only if it then holds nothing but `GEMINI.md`, `settings.json`, and `skills`, since
+   Gemini CLI keeps its history and sign-in files there. Because Antigravity's directories sit
+   inside `~/.gemini`, keeping Antigravity also keeps Gemini set up.
 
 ### Security
 
