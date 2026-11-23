@@ -24,11 +24,9 @@ only transcripts that changed.
    `~/.gemini`, `~/.pi`, and `~/.prime` on machines without Gemini, Antigravity, Pi, or Prime
    Agent, creating those directories. The third run treated those harnesses as installed: it wrote
    `GEMINI.md` and `AGENTS.md` instructions for them and registered the MCP server for Gemini and
-   Antigravity, and since 1.1.0rc1 also for Pi and Prime Agent. The cause was that aise's own skill
-   files counted as evidence of every harness, and the shared `~/.agents/skills` link also counted
-   as Codex. Install now detects a harness only by its own directory or executable, so running it
-   again changes nothing. Status, uninstall, and `aise skills update` still find every file aise
-   placed.
+   Antigravity, and since 1.1.0rc1 also for Pi and Prime Agent. Install now detects a harness only
+   by its own directory or executable, so running it again changes nothing. Status, uninstall, and
+   `aise skills update` still find the skill links earlier releases placed.
 
    To remove what an earlier release set up for harnesses you do not use, run
    `aise integrations uninstall --keep-aliases` with a `--client` for each of them (`codex`,
@@ -49,9 +47,9 @@ only transcripts that changed.
 
 ### For contributors
 
-1. `migrated_open_concurrent_readers_all_succeed_and_allow_refresh` opens its 32 connections
-   with aise's default 5-second lock wait. With 250 ms it failed once with "database is locked"
-   on a loaded Windows CI runner.
+1. `migrated_open_concurrent_readers_all_succeed_and_allow_refresh` failed once with "database
+   is locked" on a Windows CI runner while each of its 32 connections waited 250 ms for the lock.
+   They now wait aise's default 5 seconds.
 2. The Rust crates no longer declare `package.homepage`, which repeated `package.repository` and
    made Cargo 1.100 warn on every build. The Codex plugin manifest still links the repository.
 
