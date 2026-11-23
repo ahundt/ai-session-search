@@ -11,6 +11,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+1. Rerunning `aise integrations install` no longer sets up Gemini, Antigravity, Pi, and Prime
+   Agent on machines that do not have them. The first install's own files, the shared skill
+   package and the `~/.agents/skills` link Codex shares with Gemini, counted as evidence of every
+   harness. The second run linked the skill there, creating `~/.gemini`, `~/.pi`, and `~/.prime`;
+   the third run took those directories as installed harnesses and registered the MCP server and
+   wrote instruction files for all four. A harness is now detected only by its own directory or
+   executable when installing; status, uninstall, and `aise skills update` still find every file
+   aise placed. 1.0.0, 1.1.0rc1, and 1.1.0rc2 have this behavior.
+
 ## [1.1.0rc2] - 2026-11-18
 
 1.1.0rc2 corrects `aise doctor` and refresh for Codex threads rewound with `thread/revert`, and

@@ -270,6 +270,7 @@ impl IntegrationTargetsArgs {
         &self,
         no_instructions: bool,
         no_skill: bool,
+        skill_detection: SkillDetection,
         layout: &ClientLayout,
     ) -> Result<(Vec<Target>, Vec<InstructionTarget>, Vec<SkillTarget>)> {
         assemble_selected_targets_for_layout(
@@ -287,6 +288,7 @@ impl IntegrationTargetsArgs {
                 agents_md_paths: &self.agents_md_paths,
                 no_skill,
                 skill_roots: &self.skill_roots,
+                skill_detection,
             },
             layout,
         )
@@ -1434,6 +1436,7 @@ struct McpTargetSelection<'a> {
     agents_md_paths: &'a [PathBuf],
     no_skill: bool,
     skill_roots: &'a [PathBuf],
+    skill_detection: SkillDetection,
 }
 
 #[cfg(test)]
@@ -1492,7 +1495,9 @@ fn assemble_selected_targets_for_layout(
             .iter()
             .copied()
             .flat_map(|client| skill_targets_for_layout(client, layout))
-            .filter(|target| !detected_only || skill_target_detected(target))
+            .filter(|target| {
+                !detected_only || skill_target_detected(target, selection.skill_detection)
+            })
             .chain(custom_skill_targets(selection.skill_roots)?)
             .collect::<Vec<_>>()
     };
@@ -1713,9 +1718,12 @@ fn install_for_layout_with_link_capability(
     layout: &ClientLayout,
     symlinks_available: bool,
 ) -> Result<IntegrationInstallOutcome> {
-    let (mut targets, instruction_targets, mut skill_targets) =
-        args.targets
-            .resolve(args.no_instructions, args.no_skill, layout)?;
+    let (mut targets, instruction_targets, mut skill_targets) = args.targets.resolve(
+        args.no_instructions,
+        args.no_skill,
+        SkillDetection::HarnessPresent,
+        layout,
+    )?;
     for target in &mut targets {
         target.registration = layout.registration.clone();
     }
@@ -2123,9 +2131,12 @@ fn status_for_layout(
     layout: &ClientLayout,
 ) -> Result<()> {
     let receipt = selected_transaction_receipt(&args.transaction, default_receipt)?;
-    let (mut targets, instruction_targets, mut skill_targets) =
-        args.targets
-            .resolve(args.no_instructions, args.no_skill, layout)?;
+    let (mut targets, instruction_targets, mut skill_targets) = args.targets.resolve(
+        args.no_instructions,
+        args.no_skill,
+        SkillDetection::HarnessOrInstalledFiles,
+        layout,
+    )?;
     rebase_automatic_skill_roots(&mut skill_targets, default_receipt);
     attach_codex_marketplace(&mut targets, default_receipt);
     if args.no_mcp {
@@ -2359,9 +2370,12 @@ fn uninstall_for_layout(
     default_receipt: &Path,
     layout: &ClientLayout,
 ) -> Result<()> {
-    let (mut targets, instruction_targets, mut skill_targets) =
-        args.targets
-            .resolve(args.keep_instructions, args.keep_skill, layout)?;
+    let (mut targets, instruction_targets, mut skill_targets) = args.targets.resolve(
+        args.keep_instructions,
+        args.keep_skill,
+        SkillDetection::HarnessOrInstalledFiles,
+        layout,
+    )?;
     rebase_automatic_skill_roots(&mut skill_targets, default_receipt);
     attach_codex_marketplace(&mut targets, default_receipt);
     if args.keep_mcp {
@@ -2958,14 +2972,24 @@ fn skill_target(
     )
 }
 
-fn skill_target_detected(target: &SkillTarget) -> bool {
-    target.root.exists()
-        || target.discovery_links.iter().any(|path| path.exists())
-        || target.detect_paths.iter().any(|path| path.is_dir())
-        || target
-            .detect_binaries
-            .iter()
-            .any(|binary| which(binary).is_some())
+/// What counts as evidence that a skill surface belongs in a detected-client run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SkillDetection {
+    /// Install: only the harness's own directory or executable. The package root and discovery
+    /// links are aise's files, not the harness's. Every surface shares the one canonical root and
+    /// Codex and Gemini share `~/.agents/skills`, so counting them made the first install's files
+    /// look like every harness, and a rerun linked the skill into Gemini, Antigravity, Pi, and
+    /// Prime Agent directories on machines without them.
+    HarnessPresent,
+    /// Status, uninstall, and package update: the harness, or files aise already placed for it,
+    /// so a skill whose harness directory was deleted is still reported and removed.
+    HarnessOrInstalledFiles,
+}
+
+fn skill_target_detected(target: &SkillTarget, detection: SkillDetection) -> bool {
+    harness_present(&target.detect_paths, &target.detect_binaries)
+        || (detection == SkillDetection::HarnessOrInstalledFiles
+            && (target.root.exists() || target.discovery_links.iter().any(|path| path.exists())))
 }
 
 /// Label given to a skill root the caller named with `--skill-root`.
@@ -3001,10 +3025,12 @@ fn custom_skill_targets(paths: &[PathBuf]) -> Result<Vec<SkillTarget>> {
 }
 
 fn client_detected(path: &Path, detect_paths: &[PathBuf], detect_binaries: &[&str]) -> bool {
-    path.exists()
-        || detect_paths
-            .iter()
-            .any(|path| path.exists() && path.is_dir())
+    path.exists() || harness_present(detect_paths, detect_binaries)
+}
+
+/// A harness is present when one of its own directories exists or its executable is on `PATH`.
+fn harness_present(detect_paths: &[PathBuf], detect_binaries: &[&str]) -> bool {
+    detect_paths.iter().any(|path| path.is_dir())
         || detect_binaries.iter().any(|binary| which(binary).is_some())
 }
 
@@ -3971,7 +3997,7 @@ pub(crate) fn write_owned_skills_with_harness_home(
             .iter()
             .copied()
             .flat_map(|client| skill_targets_for_layout(client, &layout))
-            .filter(skill_target_detected)
+            .filter(|target| skill_target_detected(target, SkillDetection::HarnessOrInstalledFiles))
             .collect()
     } else {
         Vec::new()
@@ -7633,7 +7659,9 @@ mod tests {
                 codex_configs: vec![extra.clone()],
                 ..Default::default()
             };
-            let (targets, _, skills) = arguments.resolve(false, false, &layout).unwrap();
+            let (targets, _, skills) = arguments
+                .resolve(false, false, SkillDetection::HarnessPresent, &layout)
+                .unwrap();
             assert!(targets.iter().any(|target| target.path == extra));
             assert!(!targets.iter().any(|target| target.path
                 == automatic
@@ -7658,7 +7686,7 @@ mod tests {
                 .json_mcp_configs
                 .push(home.join("configured/codex/unused/../mcp"));
             assert!(arguments
-                .resolve(false, false, &layout)
+                .resolve(false, false, SkillDetection::HarnessPresent, &layout)
                 .unwrap_err()
                 .to_string()
                 .contains("incompatible config formats"));
@@ -12884,6 +12912,7 @@ mod tests {
             agents_md_paths: &agents,
             no_skill: false,
             skill_roots: &[],
+            skill_detection: SkillDetection::HarnessPresent,
         };
 
         let (targets, instructions, skills) = assemble_selected_targets(selection).unwrap();
@@ -12996,6 +13025,70 @@ mod tests {
         };
 
         assert!(target_detected(&target));
+    }
+
+    #[test]
+    fn installed_skill_files_do_not_detect_absent_harnesses() {
+        // A first install with only Claude Code and Codex present leaves the canonical package and
+        // the ~/.agents/skills link Codex shares with Gemini. Neither is evidence of another
+        // harness: a rerun must not link the skill into Gemini, Antigravity, Pi, or Prime Agent.
+        let base = tempdir().unwrap();
+        let home = base.path().join("home");
+        fs::create_dir_all(home.join(".claude")).unwrap();
+        fs::create_dir_all(home.join(".codex")).unwrap();
+        let layout = ClientLayout::new(
+            home.clone(),
+            base.path().join("native"),
+            ClientPlatform::Linux,
+        );
+        fs::create_dir_all(
+            layout
+                .canonical_skill_root
+                .join(AI_SESSION_SEARCH_SKILL_NAME),
+        )
+        .unwrap();
+        fs::create_dir_all(home.join(".agents/skills")).unwrap();
+        create_layout_test_link(
+            &layout
+                .canonical_skill_root
+                .join(AI_SESSION_SEARCH_SKILL_NAME),
+            &home
+                .join(".agents/skills")
+                .join(AI_SESSION_SEARCH_SKILL_NAME),
+        );
+
+        let detected = |detection| {
+            let mut clients = skill_targets_for_layout(McpClient::All, &layout)
+                .into_iter()
+                .map(|mut target| {
+                    // Harness executables on the test host must not decide the outcome.
+                    target.detect_binaries.clear();
+                    target
+                })
+                .filter(|target| skill_target_detected(target, detection))
+                .flat_map(|target| target.discovery_clients)
+                .collect::<Vec<_>>();
+            clients.sort();
+            clients.dedup();
+            clients
+        };
+        assert_eq!(
+            detected(SkillDetection::HarnessPresent),
+            ["claude", "codex"]
+        );
+        // Status, uninstall, and package update still reach every surface sharing the installed
+        // package, so removing it never depends on a harness directory still existing.
+        assert_eq!(
+            detected(SkillDetection::HarnessOrInstalledFiles),
+            [
+                "antigravity",
+                "claude",
+                "codex",
+                "gemini",
+                "pi",
+                "prime-agent"
+            ]
+        );
     }
 
     #[test]
