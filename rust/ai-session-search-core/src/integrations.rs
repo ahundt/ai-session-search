@@ -6109,7 +6109,7 @@ fn codex_marketplace_files(root: &Path, binary: &str) -> Result<Vec<(PathBuf, St
         "version": env!("CARGO_PKG_VERSION"),
         "description": env!("CARGO_PKG_DESCRIPTION"),
         "author": {"name": CODEX_PLUGIN_DEVELOPER},
-        "homepage": env!("CARGO_PKG_HOMEPAGE"),
+        "homepage": env!("CARGO_PKG_REPOSITORY"),
         "repository": env!("CARGO_PKG_REPOSITORY"),
         "license": env!("CARGO_PKG_LICENSE"),
         "mcpServers": "./.mcp.json",
@@ -6120,7 +6120,7 @@ fn codex_marketplace_files(root: &Path, binary: &str) -> Result<Vec<(PathBuf, St
             "developerName": CODEX_PLUGIN_DEVELOPER,
             "category": "Productivity",
             "capabilities": ["Read"],
-            "websiteURL": env!("CARGO_PKG_HOMEPAGE"),
+            "websiteURL": env!("CARGO_PKG_REPOSITORY"),
         },
     });
     let servers = json!({"mcpServers": {SERVER_NAME: json_server_entry(
@@ -9216,6 +9216,14 @@ mod tests {
         );
         let manifest: Value = serde_json::from_str(&first[2]).unwrap();
         assert_eq!(manifest["mcpServers"], "./.mcp.json");
+        // Codex renders these as links on the plugin page; an empty one is a dead link.
+        for link in [
+            &manifest["homepage"],
+            &manifest["repository"],
+            &manifest["interface"]["websiteURL"],
+        ] {
+            assert_eq!(link, "https://github.com/ahundt/ai-session-search");
+        }
         assert!(
             manifest.get("skills").is_none(),
             "the skill comes from ~/.agents/skills"

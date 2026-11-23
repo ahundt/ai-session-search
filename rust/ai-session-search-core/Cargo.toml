@@ -6,7 +6,6 @@ rust-version.workspace = true
 description = "Search and recover local AI coding-agent session history from Claude Code, Codex, Gemini CLI, Cursor, and five more tools via CLI, MCP server, Python, or Rust"
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 documentation = "https://docs.rs/ai-session-search"
 readme = "README.md"
 include = [

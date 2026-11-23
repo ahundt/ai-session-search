@@ -1392,11 +1392,13 @@ def test_manifests_and_notice_declare_one_consistent_license_and_copyright_holde
 def test_published_crate_declares_every_field_cargo_asks_for_before_publishing() -> None:
     # https://doc.rust-lang.org/cargo/reference/publishing.html lists these as the fields to fill
     # in before a first crates.io publication. A missing one is accepted by `cargo publish` and
-    # only shows up as a gap on the rendered crate page.
+    # only shows up as a gap on the rendered crate page. homepage is left out: the project has no
+    # site apart from its repository, and Cargo's redundant_homepage lint warns on every build when
+    # homepage repeats repository.
     core = tomllib.loads((ROOT / "rust/ai-session-search-core/Cargo.toml").read_text(encoding="utf-8"))
     workspace = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]
     package = core["package"]
-    for field in ("description", "license", "homepage", "repository", "readme", "keywords", "categories"):
+    for field in ("description", "license", "repository", "readme", "keywords", "categories"):
         value = package.get(field)
         if isinstance(value, dict) and value.get("workspace") is True:
             value = workspace.get(field)
