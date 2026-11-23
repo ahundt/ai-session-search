@@ -11,22 +11,45 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.1.0rc3] - 2026-11-23
+
+In 1.1.0rc3, running `aise integrations install` more than once no longer sets aise up for
+harnesses the machine does not have. It also takes the `url` 2.5.9 security update. The index
+format and parser versions are the same as in 1.1.0rc2, so the first refresh after upgrading reads
+only transcripts that changed.
+
 ### Fixed
 
-1. Rerunning `aise integrations install` no longer sets up Gemini, Antigravity, Pi, and Prime
-   Agent on machines that do not have them. The first install's own files, the shared skill
-   package and the `~/.agents/skills` link Codex shares with Gemini, counted as evidence of every
-   harness. The second run linked the skill there, creating `~/.gemini`, `~/.pi`, and `~/.prime`;
-   the third run took those directories as installed harnesses and registered the MCP server and
-   wrote instruction files for all four. A harness is now detected only by its own directory or
-   executable when installing; status, uninstall, and `aise skills update` still find every file
-   aise placed. 1.0.0, 1.1.0rc1, and 1.1.0rc2 have this behavior.
+1. In 1.0.0 through 1.1.0rc2, a second `aise integrations install` linked the skill into
+   `~/.gemini`, `~/.pi`, and `~/.prime` on machines without Gemini, Antigravity, Pi, or Prime
+   Agent, creating those directories. The third run treated those harnesses as installed: it wrote
+   `GEMINI.md` and `AGENTS.md` instructions for them and registered the MCP server for Gemini and
+   Antigravity, and since 1.1.0rc1 also for Pi and Prime Agent. The cause was that aise's own skill
+   files counted as evidence of every harness, and the shared `~/.agents/skills` link also counted
+   as Codex. Install now detects a harness only by its own directory or executable, so running it
+   again changes nothing. Status, uninstall, and `aise skills update` still find every file aise
+   placed.
+
+   To remove what an earlier release set up for harnesses you do not use, run
+   `aise integrations uninstall --keep-aliases` with a `--client` for each of them (`gemini`,
+   `antigravity`, `pi`, `prime-agent`). Then delete the directories install detects them by:
+   `~/.pi` for Pi, `~/.prime` for Prime Agent, `~/.gemini/config` and `~/.gemini/antigravity-cli`
+   for Antigravity, and `~/.gemini` for Gemini. Because Antigravity's directories sit inside
+   `~/.gemini`, keeping Antigravity also keeps Gemini set up.
 
 ### Security
 
-1. The `url` crate moves from 2.5.8 to 2.5.9 for RUSTSEC-2026-0592, a stack overflow in
-   `Url::origin()` on nested `blob:` URLs. aise parses URLs found in transcripts and MCP root URIs
-   but never calls `origin()`, so 1.1.0rc2 was not exposed.
+1. `url` moves from 2.5.8 to 2.5.9 for RUSTSEC-2026-0592, a stack overflow in `Url::origin()` on
+   nested `blob:` URLs. aise parses URLs in transcripts and MCP root URIs and never calls
+   `origin()`, so earlier releases were not exposed.
+
+### For contributors
+
+1. `migrated_open_concurrent_readers_all_succeed_and_allow_refresh` opens its 32 connections
+   with aise's default 5-second lock wait. With 250 ms it failed once with "database is locked"
+   on a loaded Windows CI runner.
+2. The Rust crates no longer declare `package.homepage`, which repeated `package.repository` and
+   made Cargo 1.100 warn on every build. The Codex plugin manifest still links the repository.
 
 ## [1.1.0rc2] - 2026-11-18
 
@@ -380,7 +403,8 @@ the four release candidates, 1.0.0rc1 to 1.0.0rc4, are in
    this class was missed then. `DateRange` keeps its `Default`, which is how the Python binding
    and any other caller build one.
 
-[Unreleased]: https://github.com/ahundt/ai-session-search/compare/v1.1.0rc2...HEAD
+[Unreleased]: https://github.com/ahundt/ai-session-search/compare/v1.1.0rc3...HEAD
+[1.1.0rc3]: https://github.com/ahundt/ai-session-search/compare/v1.1.0rc2...v1.1.0rc3
 [1.1.0rc2]: https://github.com/ahundt/ai-session-search/compare/v1.1.0rc1...v1.1.0rc2
 [1.1.0rc1]: https://github.com/ahundt/ai-session-search/compare/v1.0.0...v1.1.0rc1
 [1.0.0]: https://github.com/ahundt/ai-session-search/compare/v1.0.0rc4...v1.0.0
