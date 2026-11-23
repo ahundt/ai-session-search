@@ -884,7 +884,9 @@ impl ClientLayout {
                     vec!["codex"],
                 ),
                 vec![agents.join("skills")],
-                vec![codex, agents],
+                // ~/.agents is the skill root Codex shares with Gemini, so aise creates it for
+                // Gemini too; only CODEX_HOME or the executable shows Codex is installed.
+                vec![codex],
                 vec!["codex"],
             ),
             surface(
@@ -13089,6 +13091,35 @@ mod tests {
                 "prime-agent"
             ]
         );
+    }
+
+    #[test]
+    fn the_shared_agents_skill_root_is_not_evidence_of_codex() {
+        // Gemini discovers skills in ~/.agents/skills, so a first install with only Claude Code
+        // and Gemini present creates ~/.agents. That directory is aise's link root, not Codex's
+        // home: a rerun must not record Codex as a skill client.
+        let base = tempdir().unwrap();
+        let home = base.path().join("home");
+        fs::create_dir_all(home.join(".claude")).unwrap();
+        fs::create_dir_all(home.join(".gemini")).unwrap();
+        fs::create_dir_all(home.join(".agents/skills")).unwrap();
+        let layout = ClientLayout::new(
+            home.clone(),
+            base.path().join("native"),
+            ClientPlatform::Linux,
+        );
+        let mut clients = skill_targets_for_layout(McpClient::All, &layout)
+            .into_iter()
+            .map(|mut target| {
+                target.detect_binaries.clear();
+                target
+            })
+            .filter(|target| skill_target_detected(target, SkillDetection::HarnessPresent))
+            .flat_map(|target| target.discovery_clients)
+            .collect::<Vec<_>>();
+        clients.sort();
+        clients.dedup();
+        assert_eq!(clients, ["claude", "gemini"]);
     }
 
     #[test]
