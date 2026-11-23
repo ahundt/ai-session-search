@@ -22,6 +22,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
    executable when installing; status, uninstall, and `aise skills update` still find every file
    aise placed. 1.0.0, 1.1.0rc1, and 1.1.0rc2 have this behavior.
 
+### Security
+
+1. The `url` crate moves from 2.5.8 to 2.5.9 for RUSTSEC-2026-0592, a stack overflow in
+   `Url::origin()` on nested `blob:` URLs. aise parses URLs found in transcripts and MCP root URIs
+   but never calls `origin()`, so 1.1.0rc2 was not exposed.
+
 ## [1.1.0rc2] - 2026-11-18
 
 1.1.0rc2 corrects `aise doctor` and refresh for Codex threads rewound with `thread/revert`, and
