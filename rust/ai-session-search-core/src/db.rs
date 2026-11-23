@@ -11555,7 +11555,10 @@ mod tests {
                 let barrier = barrier.clone();
                 std::thread::spawn(move || {
                     barrier.wait();
-                    Db::open_with_threads(&path, 250, NonZeroUsize::MIN)
+                    // aise's default lock wait. One of these opens switches the index to WAL and
+                    // the others wait on that lock; with a 250 ms wait the test failed once with
+                    // "database is locked" on a loaded Windows runner.
+                    Db::open_with_threads(&path, DEFAULT_BUSY_TIMEOUT_MS, NonZeroUsize::MIN)
                 })
             })
             .collect();
