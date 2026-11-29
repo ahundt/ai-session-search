@@ -50,7 +50,7 @@ jiff = "0.2.38"
 # Edits JSONC client configs (Zed settings.json, VS Code mcp.json, kilo.jsonc) without dropping
 # their comments; `serde` reads them into serde_json values for status checks.
 jsonc-parser = { version = "0.34", default-features = false, features = ["cst", "serde"] }
-linkify = "0.11"
+linkify = "0.12"
 nucleo-matcher = "0.3.1"
 # `unstable-rendered-line-info` gates `Paragraph::line_count`, which the preview uses to bound
 # scrolling by the rows the renderer actually produced. Upstream marks it
