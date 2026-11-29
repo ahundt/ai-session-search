@@ -46,7 +46,7 @@ interim = { version = "0.2.1", features = ["jiff_0_2"] }
 # an interim release after 0.2.2 ships jiff_1: set `jiff = "1"`, switch interim to `jiff_1`, and
 # rename Zoned -> ZonedDateTime in dates.rs and clippy.toml and to_zoned -> to_zoned_datetime in
 # dates.rs. No public signature names a jiff type, so the upgrade needs no breaking change.
-jiff = "0.2.38"
+jiff = "1.0.2"
 # Edits JSONC client configs (Zed settings.json, VS Code mcp.json, kilo.jsonc) without dropping
 # their comments; `serde` reads them into serde_json values for status checks.
 jsonc-parser = { version = "0.34", default-features = false, features = ["cst", "serde"] }
