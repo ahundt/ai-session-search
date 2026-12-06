@@ -11,7 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-## [1.1.0rc3] - 2026-11-23
+## [1.1.0rc3] - 2026-12-06
 
 In 1.1.0rc3, running `aise integrations install` more than once no longer sets aise up for
 harnesses the machine does not have. It also takes the `url` 2.5.9 security update. The index
