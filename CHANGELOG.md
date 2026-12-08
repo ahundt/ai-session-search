@@ -11,6 +11,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Security
+
+1. `serde_json` moves from 1.0.154 to 1.0.157 for RUSTSEC-2026-0649 and RUSTSEC-2026-0650.
+   aise enables serde_json's `raw_value` feature and parses transcripts it did not write, so a
+   crafted record could bypass the 128-level nesting limit and overflow the indexer's stack
+   (RUSTSEC-2026-0650). RUSTSEC-2026-0649, invalid JSON in a `RawValue` taken from a
+   `serde_json::Map`, needs that deserialization path, which aise does not use.
+
 ## [1.1.0rc3] - 2026-12-06
 
 In 1.1.0rc3, running `aise integrations install` more than once no longer sets aise up for
