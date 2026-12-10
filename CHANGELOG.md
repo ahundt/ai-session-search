@@ -334,6 +334,10 @@ Each deprecated spelling still works. Use the replacement named in each item.
    now wait aise's default 5 seconds.
 4. The Rust crates no longer declare `package.homepage`, which repeated `package.repository` and
    made Cargo 1.100 warn on every build. The Codex plugin manifest still links the repository.
+5. `Cargo.lock` moves `serde`, `serde_core`, and `serde_derive` from the yanked 1.0.229 to 1.0.230,
+   and `pin-project-lite` from the yanked 0.2.17 to 0.2.19, so `cargo install ai-session-search
+   --locked` prints no yanked-package warnings. serde 1.0.229 was yanked for a `rust-version`
+   mismatch that affects only toolchains older than Rust 1.71.
 
 ## [1.0.0] - 2026-11-05
 
