@@ -17,7 +17,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
    aise enables serde_json's `raw_value` feature and parses transcripts it did not write, so a
    crafted record could bypass the 128-level nesting limit and overflow the indexer's stack
    (RUSTSEC-2026-0650). RUSTSEC-2026-0649, invalid JSON in a `RawValue` taken from a
-   `serde_json::Map`, needs that deserialization path, which aise does not use.
+   `serde_json::Map`, needs that deserialization path, which aise does not use. The same version
+   fixes RUSTSEC-2026-0659, undefined behavior (a non-UTF-8 error string) when JSON text is
+   deserialized into a map with `bool` keys, a type aise does not deserialize.
 
 ## [1.1.0rc3] - 2026-12-06
 
