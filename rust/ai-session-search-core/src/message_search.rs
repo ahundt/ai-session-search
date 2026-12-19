@@ -3709,14 +3709,14 @@ pub(crate) fn selected_message_field_parts<'a>(
         SearchField::Content => Some(Cow::Borrowed(&hit.content)),
         SearchField::ToolName => hit.tool_name.as_deref().map(Cow::Borrowed),
         SearchField::ToolArgument => {
-            let envelope: serde_json::Value = serde_json::from_str(&hit.content).ok()?;
-            let args = envelope.get("args")?;
+            let mut envelope: serde_json::Value = serde_json::from_str(&hit.content).ok()?;
+            let args = envelope.get_mut("args")?;
             let value = match argument_path.unwrap_or("") {
                 "" => args,
-                pointer => args.pointer(pointer)?,
+                pointer => args.pointer_mut(pointer)?,
             };
             Some(Cow::Owned(match value {
-                serde_json::Value::String(value) => value.clone(),
+                serde_json::Value::String(value) => std::mem::take(value),
                 other => serde_json::to_string(other).ok()?,
             }))
         }

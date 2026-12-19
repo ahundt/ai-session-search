@@ -3675,7 +3675,7 @@ impl Db {
             self.ordered_page_index_hint(filters, order, content_prefilter.as_deref())?;
         let ranges = input_provenance_projection(filters);
         let mut sql = format!(
-            "select m.session_id, m.provider, m.seq, m.role, m.ts, m.tool_name, m.kind, m.tool_call_id, m.content{ranges}, m.id as message_row_id \
+            "select m.session_id, m.provider, m.seq, m.role, m.ts, m.tool_name, m.kind, m.tool_call_id, m.content, m.id as message_row_id{ranges} \
              from messages m{page_index_hint} where 1 = 1",
         );
         let mut args = Vec::new();
@@ -3940,7 +3940,7 @@ impl Db {
 
         let ranges = input_provenance_projection(filters);
         let mut sql = format!(
-            "select m.session_id, m.provider, m.seq, m.role, m.ts, m.tool_name, m.kind, m.tool_call_id, m.content{ranges}, m.id as message_row_id \
+            "select m.session_id, m.provider, m.seq, m.role, m.ts, m.tool_name, m.kind, m.tool_call_id, m.content, m.id as message_row_id{ranges} \
              from messages m where 1 = 1",
         );
         let mut args: Vec<Value> = Vec::new();
@@ -4290,7 +4290,7 @@ impl Db {
         }
         let provenance = input_provenance_projection(filters);
         let mut sql = format!(
-            "select m.session_id, m.provider, m.seq, m.role, m.ts, m.tool_name, m.kind, m.tool_call_id, m.content{provenance}, m.id as message_row_id \
+            "select m.session_id, m.provider, m.seq, m.role, m.ts, m.tool_name, m.kind, m.tool_call_id, m.content, m.id as message_row_id{provenance} \
              from messages m where 1 = 1",
         );
         let mut args = Vec::new();
@@ -4399,7 +4399,7 @@ impl Db {
         let provenance = input_provenance_projection(filters);
         let mut sql = format!(
             "select m.session_id, m.provider, m.seq, m.role, m.ts, m.tool_name,
-                    m.kind, m.tool_call_id, m.content{provenance}, m.id as message_row_id
+                    m.kind, m.tool_call_id, m.content, m.id as message_row_id{provenance}
                from messages m
               where m.tool_name is not null",
         );
@@ -4527,7 +4527,7 @@ impl Db {
             let provenance = input_provenance_projection(filters);
             let mut sql = format!(
                 "select m.session_id, m.provider, m.seq, m.role, m.ts, m.tool_name,
-                        m.kind, m.tool_call_id, m.content{provenance}, m.id as message_row_id
+                        m.kind, m.tool_call_id, m.content, m.id as message_row_id{provenance}
                    from json_each(?) selected
                    join messages m on m.tool_name = selected.value
                   where m.tool_name is not null",
@@ -5298,7 +5298,7 @@ impl Db {
                         )
                       )
                     end as content,
-                    m.id as message_id, m.id as message_row_id
+                    m.id as message_row_id
              from messages m
              where m.record_relation = 'original'
                and {copy_exclusion}
@@ -5327,7 +5327,7 @@ impl Db {
         // (session_id, seq) is not unique; the row id makes the order total, so a role filter
         // that reads idx_messages_role_ts cannot hand tied rows to the sort in timestamp order.
         sql.push_str(
-            " order by attributable.session_id, attributable.seq, attributable.message_id",
+            " order by attributable.session_id, attributable.seq, attributable.message_row_id",
         );
         if filters.limit > 0 {
             sql.push_str(" limit ? offset ?");
@@ -9681,7 +9681,7 @@ fn row_to_message_hit(row: &rusqlite::Row<'_>) -> rusqlite::Result<MessageHit> {
 }
 
 fn decode_db_enum<T>(
-    value: String,
+    value: impl AsRef<str>,
     column_index: usize,
     context: &'static str,
     decode: impl FnOnce(&str) -> std::result::Result<T, String>,
@@ -9691,7 +9691,7 @@ fn decode_db_enum<T>(
     // the fix is a full reparse. This wrapper only adds where the value was read. It must not
     // append its own `aise reindex --full` advice: for a provider that is the command that fails
     // the same way, which makes the advice circular.
-    decode(&value).map_err(|reason| {
+    decode(value.as_ref()).map_err(|reason| {
         rusqlite::Error::FromSqlConversionFailure(
             column_index,
             rusqlite::types::Type::Text,
@@ -9704,18 +9704,36 @@ fn decode_db_enum<T>(
     })
 }
 
+// Borrow transient fields for the duration of the row. Keep the same column-specific
+// type and UTF-8 errors as Row::get::<_, String> on malformed indexes.
+fn message_text<'a>(row: &'a rusqlite::Row<'_>, index: usize) -> rusqlite::Result<&'a str> {
+    match row.get_ref(index)? {
+        rusqlite::types::ValueRef::Text(bytes) => {
+            std::str::from_utf8(bytes).map_err(|error| rusqlite::Error::Utf8Error(index, error))
+        }
+        other => Err(rusqlite::Error::InvalidColumnType(
+            index,
+            row.as_ref().column_name(index)?.to_owned(),
+            other.data_type(),
+        )),
+    }
+}
+
 fn row_to_message_hit_at(row: &rusqlite::Row<'_>, offset: usize) -> rusqlite::Result<MessageHit> {
-    let ts: Option<String> = row.get(offset + 4)?;
+    let ts = match row.get_ref(offset + 4)? {
+        rusqlite::types::ValueRef::Null => None,
+        _ => parse_stored_timestamp(message_text(row, offset + 4)?),
+    };
     Ok(MessageHit {
-        row_id: row.get("message_row_id")?,
-        provenance: row
-            .as_ref()
-            .column_index("source_provenance")
-            .ok()
-            .map(
-                |index| -> rusqlite::Result<Box<crate::models::MessageProvenance>> {
-                    let json: String = row.get(index)?;
-                    serde_json::from_str(&json).map_err(|error| {
+        // Keep the fixed columns first. A name lookup scans the projection for every
+        // candidate, including all rows discarded by fuzzy ranking.
+        row_id: row.get(offset + 9)?,
+        provenance: (row.as_ref().column_count() > offset + 10)
+            .then(
+                || -> rusqlite::Result<Box<crate::models::MessageProvenance>> {
+                    let index = offset + 10;
+                    let json = message_text(row, index)?;
+                    serde_json::from_str(json).map_err(|error| {
                         rusqlite::Error::FromSqlConversionFailure(
                             index,
                             rusqlite::types::Type::Text,
@@ -9727,21 +9745,21 @@ fn row_to_message_hit_at(row: &rusqlite::Row<'_>, offset: usize) -> rusqlite::Re
             .transpose()?,
         session_id: row.get(offset)?,
         provider: decode_db_enum(
-            row.get::<_, String>(offset + 1)?,
+            message_text(row, offset + 1)?,
             offset + 1,
             "messages.provider",
             Provider::from_db_str,
         )?,
         seq: row.get(offset + 2)?,
         role: decode_db_enum(
-            row.get::<_, String>(offset + 3)?,
+            message_text(row, offset + 3)?,
             offset + 3,
             "messages.role",
             Role::from_db_str,
         )?,
-        ts: ts.as_deref().and_then(parse_stored_timestamp),
+        ts,
         tool_name: row.get(offset + 5)?,
-        kind: crate::models::MessageKind::from_db_str(&row.get::<_, String>(offset + 6)?),
+        kind: crate::models::MessageKind::from_db_str(message_text(row, offset + 6)?),
         tool_call_id: row.get(offset + 7)?,
         fuzzy_score: None,
         content: row.get(offset + 8)?,
@@ -11709,6 +11727,24 @@ mod tests {
     }
 
     #[test]
+    fn borrowed_message_columns_keep_sqlite_type_and_utf8_diagnostics() {
+        let connection = Connection::open_in_memory().unwrap();
+        for sql in [
+            "select 42 as bad",
+            "select null as bad",
+            "select cast(x'ff' as text) as bad",
+        ] {
+            let mut stmt = connection.prepare(sql).unwrap();
+            let mut rows = stmt.query([]).unwrap();
+            let row = rows.next().unwrap().unwrap();
+            assert_eq!(
+                message_text(row, 0).unwrap_err(),
+                row.get::<_, String>(0).unwrap_err()
+            );
+        }
+    }
+
+    #[test]
     fn message_row_rejects_corrupt_provider_and_role_with_recovery_context() {
         let connection = Connection::open_in_memory().unwrap();
         // The recovery differs by column: an unknown provider was written by a newer aise and a
@@ -12466,6 +12502,8 @@ mod tests {
             ..Default::default()
         };
         let hits = db.search_messages("answer", &filters).unwrap();
+        assert_eq!(hits[0].row_id, 901);
+        assert_eq!(hits[0].provenance.as_ref().unwrap().content_parts.len(), 2);
         assert_eq!(
             hits.iter()
                 .map(|hit| (hit.seq, hit.role))
@@ -12502,6 +12540,8 @@ mod tests {
             )
             .unwrap();
         assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0].row_id, 901);
+        assert!(tools[0].provenance.is_none());
         assert_eq!(tools[0].role, Role::Tool);
         assert_eq!(
             db.search_attributable_human_messages("answer", &filters, false)
