@@ -1718,6 +1718,8 @@ def test_native_message_search_covers_three_modes_by_three_fields(tmp_path: Path
         0,
     )
     assert first_page.response_schema_version == 1
+    assert "timestamp" in result
+    assert result["timestamp"] is None or isinstance(result["timestamp"], str)
     assert first_page.effective_request["query"] == "tool_call"
     assert first_page.effective_request["context"] == {
         "messages_before": 1,

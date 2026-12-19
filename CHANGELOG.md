@@ -11,7 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-## [1.1.0] - 2026-12-10
+## [1.1.0] - 2026-12-19
 
 1.1.0 keeps indexed history when an agent shortens or rewrites a transcript, finds what a person
 typed whichever role the harness stored it under, and recovers file versions by date. It adds Codex,
@@ -89,7 +89,10 @@ three release candidates, 1.1.0rc1 to 1.1.0rc3, are in
    those of the plural spellings, and Python `kind=` and `session_kind=` combine with `kinds=` and
    `session_kinds=` the same way.
 7. `aise show --format json|jsonl|csv|plain` returns transcript text with line counts and
-   completeness. Structured message-search hits include nullable timestamps.
+   completeness. Each structured message-search hit adds `timestamp`, which is null when unknown.
+   The response version stays at 1. Clients reading both releases should accept a missing
+   timestamp from 1.0.0. Strict MCP clients must refresh the advertised output schema on upgrade
+   because the closed 1.0.0 schema rejects the new key.
 8. MCP `get_session` focused reads accept `context_before` and `context_after`. Range reads accept
    `role`, `limit`, `offset`, `order`, `since`, `until`, `when`, and `kinds`, including `kinds`
    alone. The `session_metadata` of a `get_session` read includes `parent_session_id` and
@@ -272,12 +275,12 @@ Each deprecated spelling still works. Use the replacement named in each item.
     `aise integrations uninstall --keep-aliases` with a `--client` for each of them (`codex`,
     `gemini`, `antigravity`, `pi`, `prime-agent`). Pass `codex` if you do not use Codex, even if it
     was never installed: earlier releases could record it as a user of the shared `~/.agents/skills`
-    link, which keeps that link in place. Then delete the directories that install detects those
-    harnesses by, if aise created them: `~/.pi` for Pi, `~/.prime` for Prime Agent, and
-    `~/.gemini/config` and `~/.gemini/antigravity-cli` for Antigravity. Delete `~/.gemini` for
-    Gemini only if it then holds nothing but `GEMINI.md`, `settings.json`, and `skills`, since
-    Gemini CLI keeps its history and sign-in files there. Antigravity's directories sit inside
-    `~/.gemini`, so keeping Antigravity also keeps Gemini set up.
+    link, which keeps that link in place.
+    Inspect any remaining directories, including hidden files, and back up anything you want to
+    keep. Remove only empty directories you no longer use. Pi and Prime Agent use `~/.pi` and
+    `~/.prime`. Gemini keeps history, sign-in data, settings and skills in `~/.gemini`.
+    Antigravity also uses `~/.gemini/config` and `~/.gemini/antigravity-cli`. Leave shared
+    directories in place.
 14. A Codex thread rewound with `thread/revert` is kept in several
     `rollout-<time>-<thread>_<rollout>.jsonl` files. `aise doctor` reported all but one of them as
     producing no session, said their content was missing from search results, and recommended an
