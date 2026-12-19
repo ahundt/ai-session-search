@@ -1212,6 +1212,14 @@ impl Db {
                 path.display()
             )
         })?;
+        Self::from_read_only_connection(conn, busy_timeout_ms, runtime)
+    }
+
+    pub(crate) fn from_read_only_connection(
+        conn: Connection,
+        busy_timeout_ms: u64,
+        runtime: Arc<ExecutionRuntime>,
+    ) -> Result<Self> {
         conn.busy_timeout(Duration::from_millis(busy_timeout_ms))?;
         crate::sql_functions::register(&conn)?;
         index_write_compatible(&conn)?;

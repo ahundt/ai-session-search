@@ -1023,7 +1023,7 @@ impl SessionSearch {
         runtime: Option<Arc<ExecutionRuntime>>,
     ) -> Result<Self> {
         let access = EffectiveAccessScope::resolve(&config.search.scope, access_inputs)?;
-        let schema_state = IndexCoordinator::new(&config).inspect_schema()?;
+        let (schema_state, reader) = IndexCoordinator::new(&config).inspect_schema_with_reader()?;
         match schema_state {
             SchemaState::Missing if config.index.refresh == IndexRefresh::ExistingOnly => {
                 return Err(crate::ServiceError::index_missing(
@@ -1075,20 +1075,14 @@ impl SessionSearch {
         let worker_threads = NonZeroUsize::new(config.resolve_threads())
             .expect("Config::resolve_threads always returns at least one");
         let mut db = if config.index.refresh == IndexRefresh::ExistingOnly {
-            if let Some(runtime) = runtime {
-                Db::open_existing_read_only_with_runtime(
-                    &config.db_path(),
-                    config.index.busy_timeout_ms,
-                    runtime,
-                )?
-            } else {
-                Db::open_existing_read_only_with_threads(
-                    &config.db_path(),
-                    config.index.busy_timeout_ms,
-                    worker_threads,
-                )?
-            }
+            Db::from_read_only_connection(
+                reader.context("existing-only index missing after schema inspection")?,
+                config.index.busy_timeout_ms,
+                runtime.unwrap_or_else(|| Arc::new(ExecutionRuntime::new(worker_threads))),
+            )?
         } else {
+            // Release inspection locks before any writable initialization or repair.
+            drop(reader);
             Db::open_with_threads(
                 &config.db_path(),
                 config.index.busy_timeout_ms,

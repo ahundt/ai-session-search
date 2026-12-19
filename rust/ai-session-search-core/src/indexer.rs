@@ -100,13 +100,22 @@ impl<'a> IndexCoordinator<'a> {
         Self { config }
     }
 
-    pub(crate) fn inspect_schema(&self) -> Result<SchemaState> {
+    #[cfg(test)]
+    fn inspect_schema(&self) -> Result<SchemaState> {
+        self.inspect_schema_with_reader().map(|(state, _)| state)
+    }
+
+    /// Return the read-only connection that inspected this file. A service opening a reader
+    /// can keep its parsed schema and need not reopen a path that could have been replaced.
+    pub(crate) fn inspect_schema_with_reader(
+        &self,
+    ) -> Result<(SchemaState, Option<rusqlite::Connection>)> {
         let path = self.config.db_path();
         if !path
             .try_exists()
             .with_context(|| format!("failed to inspect index path {}", path.display()))?
         {
-            return Ok(SchemaState::Missing);
+            return Ok((SchemaState::Missing, None));
         }
 
         let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
@@ -115,7 +124,7 @@ impl<'a> IndexCoordinator<'a> {
             | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
         let conn = rusqlite::Connection::open_with_flags(&path, flags)
             .with_context(|| format!("failed to open index {} read-only", path.display()))?;
-        match conn.query_row("pragma user_version", [], |row| row.get::<_, i64>(0)) {
+        let state = match conn.query_row("pragma user_version", [], |row| row.get::<_, i64>(0)) {
             Ok(version) if version == SCHEMA_VERSION => {
                 let writable = crate::db::index_write_compatible(&conn)?;
                 match current_schema_layout_problem(&conn)? {
@@ -164,7 +173,8 @@ impl<'a> IndexCoordinator<'a> {
             Err(error) => Err(error).with_context(|| {
                 format!("failed to inspect schema generation in {}", path.display())
             }),
-        }
+        }?;
+        Ok((state, Some(conn)))
     }
 
     pub(crate) fn with_elected_writer<T>(
@@ -5269,13 +5279,19 @@ mod tests {
         let config = config_with_no_providers(&db_path);
         let coordinator = IndexCoordinator::new(&config);
 
-        assert_eq!(coordinator.inspect_schema().unwrap(), SchemaState::Missing);
+        let (state, reader) = coordinator.inspect_schema_with_reader().unwrap();
+        assert_eq!(state, SchemaState::Missing);
+        assert!(reader.is_none());
         assert!(!db_path.exists());
 
         let db = Db::open(&db_path).unwrap();
         db.mark_schema_current().unwrap();
         drop(db);
-        assert_eq!(coordinator.inspect_schema().unwrap(), SchemaState::Current);
+        let (state, reader) = coordinator.inspect_schema_with_reader().unwrap();
+        assert_eq!(state, SchemaState::Current);
+        let reader = reader.unwrap();
+        assert!(reader.is_readonly(rusqlite::MAIN_DB).unwrap());
+        drop(reader);
 
         for version in 1..crate::db::SCHEMA_VERSION {
             let legacy_path = dir.path().join(format!("v{version}.db"));
