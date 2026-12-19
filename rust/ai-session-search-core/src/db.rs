@@ -3961,7 +3961,7 @@ impl Db {
             Normalization::Smart,
             AtomKind::Fuzzy,
         );
-        let query_lower = fold_caseless(query);
+        let phrase = UnicodeLowerNeedle::from_lowered(&fold_caseless(query));
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(rusqlite::params_from_iter(args.iter()), row_to_message_hit)?;
         let mut batch = Vec::with_capacity(FUZZY_SCORE_BATCH_SIZE);
@@ -3976,14 +3976,13 @@ impl Db {
             corpus += 1;
             if fuzzy_batch_is_full(batch.len(), batch_bytes) {
                 batch_bytes = 0;
-                let scored = self.runtime.install(|| {
-                    score_fuzzy_message_hits(
-                        &pattern,
-                        &query_lower,
-                        std::mem::take(&mut batch),
-                        filters.input_scope(),
-                    )
-                })?;
+                let scored = score_fuzzy_message_hits(
+                    &self.runtime,
+                    &pattern,
+                    &phrase,
+                    std::mem::take(&mut batch),
+                    filters.input_scope(),
+                )?;
                 matched += scored.len() as i64;
                 top.extend(scored);
                 if top.len() >= top_k_compaction_threshold(ranked_limit) {
@@ -3992,9 +3991,13 @@ impl Db {
             }
         }
         if !batch.is_empty() {
-            let scored = self.runtime.install(|| {
-                score_fuzzy_message_hits(&pattern, &query_lower, batch, filters.input_scope())
-            })?;
+            let scored = score_fuzzy_message_hits(
+                &self.runtime,
+                &pattern,
+                &phrase,
+                batch,
+                filters.input_scope(),
+            )?;
             matched += scored.len() as i64;
             top.extend(scored);
         }
@@ -4334,15 +4337,14 @@ impl Db {
             batch.push((corpus as usize, hit));
             corpus += 1;
             if fuzzy_batch_is_full(batch.len(), batch_bytes) {
-                let scored = self.runtime.install(|| {
-                    score_fuzzy_derived_hits(
-                        &pattern,
-                        &query_lower,
-                        field,
-                        filters.argument_path.as_deref(),
-                        std::mem::take(&mut batch),
-                    )
-                })?;
+                let scored = score_fuzzy_derived_hits(
+                    &self.runtime,
+                    &pattern,
+                    &query_lower,
+                    field,
+                    filters.argument_path.as_deref(),
+                    std::mem::take(&mut batch),
+                )?;
                 batch_bytes = 0;
                 matched += scored.len() as i64;
                 top.extend(scored);
@@ -4352,15 +4354,14 @@ impl Db {
             }
         }
         if !batch.is_empty() {
-            let scored = self.runtime.install(|| {
-                score_fuzzy_derived_hits(
-                    &pattern,
-                    &query_lower,
-                    field,
-                    filters.argument_path.as_deref(),
-                    batch,
-                )
-            })?;
+            let scored = score_fuzzy_derived_hits(
+                &self.runtime,
+                &pattern,
+                &query_lower,
+                field,
+                filters.argument_path.as_deref(),
+                batch,
+            )?;
             matched += scored.len() as i64;
             top.extend(scored);
         }
@@ -4414,12 +4415,13 @@ impl Db {
             AtomKind::Fuzzy,
         );
         let scored = score_fuzzy_derived_hits(
+            &self.runtime,
             &pattern,
             &fold_caseless(query),
             SearchField::ToolName,
             None,
             rows.into_iter().enumerate().collect(),
-        );
+        )?;
         Ok(finish_fuzzy_hits(
             scored,
             fuzzy_ranked_limit(filters)?,
@@ -9797,78 +9799,92 @@ fn json_projection_prefilter_groups(pattern: &str) -> Option<Vec<Vec<String>>> {
     (!groups.is_empty() && groups.iter().all(|group| !group.is_empty())).then_some(groups)
 }
 
+/// Every Rayon job allocates about 135 KiB of matcher scratch. On short rows the cost of
+/// waking a wide pool exceeds the scoring work. Run those batches on the caller with one
+/// matcher. Larger batches still split into about two jobs per worker, with identical scoring
+/// and ordinals on both paths. Checking lengths reads at most 512 headers, no message bytes.
+fn score_fuzzy_batch(
+    runtime: &ExecutionRuntime,
+    hits: Vec<(usize, MessageHit)>,
+    score: impl Fn(&mut (NucleoMatcher, Vec<char>), (usize, MessageHit)) -> Option<ScoredFuzzyHit>
+        + Sync
+        + Send,
+) -> Result<Vec<ScoredFuzzyHit>> {
+    const MIN_BYTES_PER_WORKER: usize = 8 * 1024;
+    let scratch = || (NucleoMatcher::new(NucleoConfig::DEFAULT), Vec::new());
+    let bytes = hits.iter().map(|(_, hit)| hit.content.len()).sum::<usize>();
+    if hits.len() <= 1 || bytes / runtime.worker_threads() < MIN_BYTES_PER_WORKER {
+        let mut state = scratch();
+        return Ok(hits
+            .into_iter()
+            .filter_map(|hit| score(&mut state, hit))
+            .collect());
+    }
+    let chunk = (hits.len() / runtime.worker_threads() / 2).max(1);
+    Ok(runtime.install(|| {
+        hits.into_par_iter()
+            .with_min_len(chunk)
+            .map_init(scratch, score)
+            .filter_map(std::convert::identity)
+            .collect()
+    })?)
+}
+
 /// Project and score one derived-field batch in parallel. For raw bytes `B_b`, rows `N_b`, and
 /// workers `P`, tool-argument projection plus fuzzy scoring does O(B_b + score(B_b)) aggregate
 /// work and ideal O((B_b + score(B_b))/P) scoring latency, excluding serial SQLite traversal and
 /// scheduling. Worker-local matcher/buffer state is O(P*Q); output retains only matching rows.
 fn score_fuzzy_derived_hits(
+    runtime: &ExecutionRuntime,
     pattern: &Pattern,
     query_lower: &str,
     field: SearchField,
     argument_path: Option<&str>,
     hits: Vec<(usize, MessageHit)>,
-) -> Vec<ScoredFuzzyHit> {
+) -> Result<Vec<ScoredFuzzyHit>> {
     let exact_phrase_needle = UnicodeLowerNeedle::from_lowered(query_lower);
-    hits.into_par_iter()
-        .map_init(
-            || (NucleoMatcher::new(NucleoConfig::DEFAULT), Vec::new()),
-            |(matcher, utf32_buf), (ordinal, mut hit)| {
-                let value = selected_message_field_parts(&hit, field, argument_path)?.into_owned();
-                utf32_buf.clear();
-                pattern
-                    .score(Utf32Str::new(&value, utf32_buf), matcher)
-                    .map(|score| {
-                        hit.fuzzy_score = Some(score);
-                        let exact_phrase = exact_phrase_needle.contains(&value);
-                        (hit, exact_phrase, ordinal)
-                    })
-            },
-        )
-        .filter_map(std::convert::identity)
-        .collect()
+    score_fuzzy_batch(runtime, hits, |(matcher, utf32_buf), (ordinal, mut hit)| {
+        let value = selected_message_field_parts(&hit, field, argument_path)?;
+        utf32_buf.clear();
+        let score = pattern.score(Utf32Str::new(&value, utf32_buf), matcher)?;
+        let exact_phrase = exact_phrase_needle.contains(&value);
+        hit.fuzzy_score = Some(score);
+        Some((hit, exact_phrase, ordinal))
+    })
 }
 
 fn score_fuzzy_message_hits(
+    runtime: &ExecutionRuntime,
     pattern: &Pattern,
-    query_lower: &str,
+    exact_phrase_needle: &UnicodeLowerNeedle,
     hits: Vec<(usize, MessageHit)>,
     input_scope: crate::models::MessageInputScope,
-) -> Vec<ScoredFuzzyHit> {
-    let exact_phrase_needle = UnicodeLowerNeedle::from_lowered(query_lower);
-    hits.into_par_iter()
-        .map_init(
-            || (NucleoMatcher::new(NucleoConfig::DEFAULT), Vec::new()),
-            |(matcher, utf32_buf), (ordinal, mut hit)| {
-                let (score, exact_phrase) = if input_scope == crate::models::MessageInputScope::Any
-                {
-                    let score = pattern.score(Utf32Str::new(&hit.content, utf32_buf), matcher);
-                    let exact_phrase =
-                        score.is_some() && exact_phrase_needle.contains(&hit.content);
-                    (score, exact_phrase)
-                } else {
-                    let regions =
-                        crate::message_search::matching_content_regions(&hit, input_scope);
-                    let score = regions
-                        .iter()
-                        .filter_map(|(_, text)| {
-                            utf32_buf.clear();
-                            pattern.score(Utf32Str::new(text, utf32_buf), matcher)
-                        })
-                        .max();
-                    let exact_phrase = score.is_some()
-                        && regions
-                            .iter()
-                            .any(|(_, text)| exact_phrase_needle.contains(text));
-                    (score, exact_phrase)
-                };
-                score.map(|score| {
-                    hit.fuzzy_score = Some(score);
-                    (hit, exact_phrase, ordinal)
+) -> Result<Vec<ScoredFuzzyHit>> {
+    score_fuzzy_batch(runtime, hits, |(matcher, utf32_buf), (ordinal, mut hit)| {
+        let (score, exact_phrase) = if input_scope == crate::models::MessageInputScope::Any {
+            let score = pattern.score(Utf32Str::new(&hit.content, utf32_buf), matcher);
+            let exact_phrase = score.is_some() && exact_phrase_needle.contains(&hit.content);
+            (score, exact_phrase)
+        } else {
+            let regions = crate::message_search::matching_content_regions(&hit, input_scope);
+            let score = regions
+                .iter()
+                .filter_map(|(_, text)| {
+                    utf32_buf.clear();
+                    pattern.score(Utf32Str::new(text, utf32_buf), matcher)
                 })
-            },
-        )
-        .filter_map(std::convert::identity)
-        .collect()
+                .max();
+            let exact_phrase = score.is_some()
+                && regions
+                    .iter()
+                    .any(|(_, text)| exact_phrase_needle.contains(text));
+            (score, exact_phrase)
+        };
+        score.map(|score| {
+            hit.fuzzy_score = Some(score);
+            (hit, exact_phrase, ordinal)
+        })
+    })
 }
 
 /// A fuzzy hit, whether it holds the query as an exact phrase, and its position in the SQL stream.
@@ -18221,6 +18237,20 @@ mod tests {
         assert_eq!(actual, expected);
         assert_eq!(one.worker_pool_build_count(), 1);
         assert_eq!(four.worker_pool_build_count(), 1);
+
+        // The same small rows do not justify starting a wide pool.
+        let wide = Db::open_with_threads(
+            &root.path().join("wide.db"),
+            TEST_BUSY_TIMEOUT_MS,
+            NonZeroUsize::new(16).unwrap(),
+        )
+        .unwrap();
+        seed(&wide);
+        assert_eq!(
+            identity(wide.search_messages("crgo tst wrkspce", &filters).unwrap()),
+            expected
+        );
+        assert_eq!(wide.worker_pool_build_count(), 0);
     }
 
     #[test]
@@ -18878,9 +18908,14 @@ mod tests {
                 )
                 .unwrap();
             for seq in 0..1_205_i64 {
-                insert
-                    .execute(params![seq, format!("abc candidate {seq:04}")])
-                    .unwrap();
+                // Fill the first batch with strong matches, then supply weaker
+                // subsequences and one late tie across a compaction boundary.
+                let text = if seq < 512 || seq == 1204 {
+                    "abc"
+                } else {
+                    "a---b---c"
+                };
+                insert.execute(params![seq, text]).unwrap();
             }
         }
         tx.commit().unwrap();
@@ -18898,6 +18933,22 @@ mod tests {
             .unwrap();
 
         assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].seq, 0);
+        // Compare the bounded page with the complete ranking across batches.
+        let all = db
+            .search_messages(
+                "abc",
+                &MessageFilters {
+                    match_mode: MessageSearchMode::Fuzzy,
+                    limit: 2_000,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(all.len(), 1_205);
+        assert!(all[0].fuzzy_score > all.last().unwrap().fuzzy_score);
+        assert_eq!(all[512].seq, 1204);
+        assert_eq!(serialized_hits(&hits), serialized_hits(&all[..1]));
         let explain = explain.unwrap();
         assert_eq!(
             explain.prefilter_skipped.as_deref(),

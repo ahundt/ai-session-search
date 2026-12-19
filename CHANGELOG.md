@@ -299,6 +299,10 @@ Each deprecated spelling still works. Use the replacement named in each item.
    provider, tool, or path keep the earlier plan.
 2. Literal matching skips positions that cannot begin a match before it applies Unicode case
    folding.
+3. Fuzzy message searches reuse each matcher across more rows on machines with many cores.
+   They still score every eligible message and return results in the same order.
+4. CLI startup builds the command tree once. Message searches avoid copying temporary database
+   fields and selected tool argument strings.
 
 ### Security
 
