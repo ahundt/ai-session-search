@@ -188,7 +188,7 @@ reads one.
 aise search "database migration" --path ~/source/project --when 30d --limit 10
 aise search "flaky test" --session-kinds subagent --when 7d --limit 20
 aise list --session-kinds user --when 7d --limit 20
-aise list --parent-session claude:7e745098-c299-4cf5-bdbe-5cdb1fb5a62d
+aise list --parent-session claude:f1000010-0000-4000-8000-000000000014
 ```
 
 ### Find exact turns and their context

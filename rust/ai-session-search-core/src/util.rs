@@ -3066,7 +3066,7 @@ pub(crate) mod tests {
     fn prime_agent_resume_plan_uses_native_session_id() {
         let parsed = minimal_record(
             Provider::PrimeAgent,
-            std::path::Path::new("/tmp/019fea39-38c2-710e-8100-3624dfc0ac07.jsonl"),
+            std::path::Path::new("/tmp/f1000005-0000-4000-8000-000000000009.jsonl"),
             String::new(),
         );
         let session_id = parsed.session.provider_session_id.clone();
@@ -3099,11 +3099,11 @@ pub(crate) mod tests {
             (Provider::Pi, "pi", "--session"),
         ] {
             let path = std::path::Path::new(
-                "/tmp/session-artifacts/019fea39-38c2-710e-8100-3624dfc0ac07/sub-003151c9/019fefde-8f4b-71d9-8d4b-457c4f4ee729.jsonl",
+                "/tmp/session-artifacts/f1000005-0000-4000-8000-000000000009/sub-003151c9/f1000006-0000-4000-8000-00000000000a.jsonl",
             );
             let mut parsed = minimal_record(provider, path, String::new());
             parsed.session.parent_session_id = Some(format!(
-                "{}:019fea39-38c2-710e-8100-3624dfc0ac07",
+                "{}:f1000005-0000-4000-8000-000000000009",
                 provider.as_str()
             ));
             let plan = with_stub_binary_on_path(binary, || resume_plan(&parsed.session)).unwrap();
@@ -3120,7 +3120,7 @@ pub(crate) mod tests {
 
         let mut parsed = minimal_record(
             Provider::Claude,
-            std::path::Path::new("/tmp/projects/x/agent-ad3f660161c4e678b.jsonl"),
+            std::path::Path::new("/tmp/projects/x/agent-a0000000000000019.jsonl"),
             String::new(),
         );
         parsed.session.parent_session_id =

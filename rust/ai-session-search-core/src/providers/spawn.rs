@@ -33,7 +33,7 @@ pub(crate) struct SpawnOrigin {
     /// What distinguishes this run from its siblings under the same parent: the path below the
     /// parent's directory with the `subagents` marker removed and the extension dropped. For
     /// `<parent>/subagents/agent-a068fa11.jsonl` that is `agent-a068fa11`; for a workflow's
-    /// agent, `workflows/wf_2c6289da-a12/agent-ae4f8452`.
+    /// agent, `workflows/wf_f100001c-000/agent-ae4f8452`.
     pub run_suffix: String,
 }
 
@@ -115,10 +115,10 @@ mod tests {
     fn subagents_sharing_an_agent_id_under_different_parents_stay_separate() {
         // Same agent stem under different synthetic parents.
         let first = PathBuf::from(
-            "/p/-Users-x/a2f3f693-e77f-4212-9e71-2b2331565fd4/subagents/agent-a0e105ee7f1fe2c65.jsonl",
+            "/p/-Users-x/f1000011-0000-4000-8000-000000000017/subagents/agent-a0000000000000016.jsonl",
         );
         let second = PathBuf::from(
-            "/p/-Users-x/f2c5b7c7-c4bc-4ab3-bb21-7c381637b8ce/subagents/agent-a0e105ee7f1fe2c65.jsonl",
+            "/p/-Users-x/f1000012-0000-4000-8000-00000000001b/subagents/agent-a0000000000000016.jsonl",
         );
 
         let first = subagents_dir_origin(&first).expect("a subagents/ path has an origin");
@@ -126,21 +126,21 @@ mod tests {
 
         assert_eq!(
             first.session_id(),
-            "a2f3f693-e77f-4212-9e71-2b2331565fd4/agent-a0e105ee7f1fe2c65",
+            "f1000011-0000-4000-8000-000000000017/agent-a0000000000000016",
             "a run is identified by its parent plus what distinguishes it under that parent"
         );
         assert_eq!(
             second.session_id(),
-            "f2c5b7c7-c4bc-4ab3-bb21-7c381637b8ce/agent-a0e105ee7f1fe2c65",
+            "f1000012-0000-4000-8000-00000000001b/agent-a0000000000000016",
             "the second run keeps its own parent; sharing an agent id must not merge the rows"
         );
         assert_eq!(
             first.parent_session_id,
-            "a2f3f693-e77f-4212-9e71-2b2331565fd4"
+            "f1000011-0000-4000-8000-000000000017"
         );
         assert_eq!(
             second.parent_session_id,
-            "f2c5b7c7-c4bc-4ab3-bb21-7c381637b8ce"
+            "f1000012-0000-4000-8000-00000000001b"
         );
     }
 
@@ -150,16 +150,16 @@ mod tests {
     #[test]
     fn a_workflow_agent_keeps_the_workflow_in_its_run_suffix() {
         let path = PathBuf::from(
-            "/p/-Users-x/77f26fc7-6ca3-4a98-a8b5-32f1963941ab/subagents/workflows/wf_4b4d88ab-f99/agent-ae4f8452cb555e0bd.jsonl",
+            "/p/-Users-x/f100000e-0000-4000-8000-000000000012/subagents/workflows/wf_f100001d-000/agent-a000000000000001a.jsonl",
         );
         let origin = subagents_dir_origin(&path).expect("nested runs have an origin too");
         assert_eq!(
             origin.parent_session_id,
-            "77f26fc7-6ca3-4a98-a8b5-32f1963941ab"
+            "f100000e-0000-4000-8000-000000000012"
         );
         assert_eq!(
             origin.run_suffix,
-            "workflows/wf_4b4d88ab-f99/agent-ae4f8452cb555e0bd"
+            "workflows/wf_f100001d-000/agent-a000000000000001a"
         );
     }
 
@@ -167,7 +167,7 @@ mod tests {
     /// without opening the file.
     #[test]
     fn a_path_without_a_subagents_component_has_no_origin() {
-        let path = PathBuf::from("/p/-Users-x/7e745098-c299-4cf5-bdbe-5cdb1fb5a62d.jsonl");
+        let path = PathBuf::from("/p/-Users-x/f1000010-0000-4000-8000-000000000014.jsonl");
         assert_eq!(subagents_dir_origin(&path), None);
     }
 
@@ -190,7 +190,7 @@ mod tests {
     #[test]
     fn a_subagents_directory_with_no_file_under_it_has_no_origin() {
         assert_eq!(
-            subagents_dir_origin(Path::new("/p/-Users-x/7e745098/subagents")),
+            subagents_dir_origin(Path::new("/p/-Users-x/f1000010/subagents")),
             None
         );
     }

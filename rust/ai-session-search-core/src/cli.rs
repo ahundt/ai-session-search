@@ -3579,7 +3579,7 @@ mod tests {
                 ["--session-kind", "user"],
                 [
                     "--parent-session",
-                    "claude:7e745098-c299-4cf5-bdbe-5cdb1fb5a62d",
+                    "claude:f1000010-0000-4000-8000-000000000014",
                 ],
             ] {
                 let mut args = base.clone();

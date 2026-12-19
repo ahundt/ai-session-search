@@ -745,39 +745,65 @@ mod tests {
     #[test]
     #[ignore = "requires AISE_SQLITE_MIGRATION_BENCH_COPY pointing to a disposable copied database"]
     fn copied_current_corpus_migration_benchmark() {
-        let path = std::env::var_os("AISE_SQLITE_MIGRATION_BENCH_COPY")
-            .map(std::path::PathBuf::from)
-            .expect("set AISE_SQLITE_MIGRATION_BENCH_COPY to a disposable copied database");
-        let filename = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or_default();
-        assert!(
-            filename.contains("bench") && filename != "index.db",
-            "refusing to mutate a path that is not clearly a benchmark copy: {}",
-            path.display()
-        );
+        let path = benchmark_copy();
         let before_bytes = std::fs::metadata(&path).unwrap().len();
         let started = std::time::Instant::now();
-        let conn = Connection::open(&path).unwrap();
+        let conn = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
+            .unwrap_or_else(|_| panic!("cannot open disposable benchmark copy"));
 
-        migrate_message_search_schema_offline(&conn, 4).unwrap();
+        migrate_message_search_schema_offline(&conn, 4)
+            .unwrap_or_else(|_| panic!("benchmark migration failed"));
 
         let elapsed = started.elapsed();
         drop(conn);
         let after_bytes = std::fs::metadata(&path).unwrap().len();
         eprintln!(
-            "migration_benchmark path={} before_bytes={} after_bytes={} elapsed_ms={}",
-            path.display(),
+            "migration_benchmark before_bytes={} after_bytes={} elapsed_ms={}",
             before_bytes,
             after_bytes,
             elapsed.as_millis()
         );
     }
 
-    #[test]
-    #[ignore = "requires a migrated AISE_SQLITE_MIGRATION_BENCH_COPY"]
-    fn copied_current_corpus_fuzzy_query_benchmark() {
+    // Private cases live outside the checkout. Never print their wording, identifiers,
+    // contents, or paths, including when an assertion fails.
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct RelevanceCase {
+        query: String,
+        required_stems: Vec<String>,
+        #[serde(default)]
+        expected_prefix: Vec<(String, i64)>,
+    }
+
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct RelevanceCases {
+        development: [RelevanceCase; 8],
+        held_out: [RelevanceCase; 8],
+    }
+
+    fn relevance_cases() -> RelevanceCases {
+        let file = std::env::var_os("AISE_RELEVANCE_CASES")
+            .and_then(|path| std::fs::File::open(path).ok())
+            .expect("set AISE_RELEVANCE_CASES to a private case file");
+        let cases: RelevanceCases = serde_json::from_reader(file)
+            .unwrap_or_else(|_| panic!("invalid private relevance case file"));
+        let mut queries = std::collections::HashSet::new();
+        for case in cases.development.iter().chain(&cases.held_out) {
+            assert!(!case.query.trim().is_empty() && queries.insert(case.query.as_str()));
+            assert!(
+                !case.required_stems.is_empty()
+                    && case
+                        .required_stems
+                        .iter()
+                        .all(|stem| !stem.trim().is_empty())
+            );
+        }
+        cases
+    }
+
+    fn benchmark_copy() -> std::path::PathBuf {
         let path = std::env::var_os("AISE_SQLITE_MIGRATION_BENCH_COPY")
             .map(std::path::PathBuf::from)
             .expect("set AISE_SQLITE_MIGRATION_BENCH_COPY to a migrated benchmark copy");
@@ -785,20 +811,138 @@ mod tests {
             path.file_name()
                 .and_then(|name| name.to_str())
                 .is_some_and(|name| name.contains("bench") && name != "index.db"),
-            "refusing a path that is not clearly a benchmark copy: {}",
-            path.display()
+            "refusing a path that is not clearly a benchmark copy"
         );
+        let metadata =
+            std::fs::symlink_metadata(&path).unwrap_or_else(|_| panic!("missing benchmark copy"));
+        assert!(
+            metadata.is_file() && !crate::durable_fs::is_link_entry(&metadata),
+            "expected an independent regular benchmark file"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt as _;
+            assert_eq!(metadata.nlink(), 1, "refusing a linked benchmark copy");
+        }
+        path
+    }
+
+    fn relevant_rank<'a>(
+        query: &str,
+        stems: &[String],
+        results: impl Iterator<Item = &'a str>,
+    ) -> Option<usize> {
+        let needle = crate::util::fold_caseless(query);
+        results.take(10).position(|text| {
+            let content = crate::util::fold_caseless(text);
+            content.contains(&needle) || stems.iter().all(|stem| content.contains(stem.as_str()))
+        })
+    }
+
+    fn report_relevance(
+        scorer: &str,
+        held_out_count: usize,
+        held_out_recalled: usize,
+        held_out_reciprocal_rank: f64,
+    ) {
+        assert_eq!(held_out_count, 8);
+        let recall_at_10 = held_out_recalled as f64 / held_out_count as f64;
+        let mean_reciprocal_rank = held_out_reciprocal_rank / held_out_count as f64;
+        eprintln!(
+            "held_out_fuzzy_quality cases={held_out_count} recall_at_10={recall_at_10:.3} mrr={mean_reciprocal_rank:.3}"
+        );
+        eprintln!(
+            "AISE_BENCHMARK_JSON={}",
+            serde_json::json!({
+                "kind": "fuzzy_relevance",
+                "scorer": scorer,
+                "held_out_cases": held_out_count,
+                "recall_at_10": recall_at_10,
+                "mrr": mean_reciprocal_rank,
+            })
+        );
+        assert_eq!(recall_at_10, 1.0);
+        assert!(mean_reciprocal_rank >= 0.5, "MRR={mean_reciprocal_rank}");
+    }
+
+    #[test]
+    fn relevance_counts_only_the_first_ten_and_requires_all_stems_or_the_phrase() {
+        let query = "purpel trianlge";
+        let stems = &["purple".to_owned(), "triangle".to_owned()];
+        assert_eq!(
+            relevant_rank(query, stems, ["purple", "purple triangle"].into_iter()),
+            Some(1)
+        );
+        assert_eq!(relevant_rank(query, stems, [query].into_iter()), Some(0));
+        assert_eq!(
+            relevant_rank(
+                query,
+                stems,
+                std::iter::repeat_n("purple", 10).chain([query])
+            ),
+            None
+        );
+    }
+
+    #[test]
+    #[ignore = "requires private AISE_RELEVANCE_CASES and AISE_SQLITE_MIGRATION_BENCH_COPY"]
+    fn copied_corpus_production_fuzzy_relevance() {
+        use crate::models::{MessageFilters, MessageSearchMode};
+        let db = crate::db::Db::open_existing_read_only_with_threads(
+            &benchmark_copy(),
+            5000,
+            std::num::NonZeroUsize::new(4).unwrap(),
+        )
+        .unwrap_or_else(|_| panic!("private benchmark operation failed"));
+        let filters = MessageFilters {
+            match_mode: MessageSearchMode::Fuzzy,
+            limit: 10,
+            ..Default::default()
+        };
+        let mut recalled = 0;
+        let mut reciprocal = 0.0;
+        let cases = relevance_cases();
+        let mut eligible_visits = 0_i64;
+        let mut elapsed = std::time::Duration::ZERO;
+        for (index, case) in cases.held_out.iter().enumerate() {
+            let start = std::time::Instant::now();
+            let (hits, receipt) = db
+                .search_messages_with_explain(&case.query, &filters, true)
+                .unwrap_or_else(|_| panic!("production fuzzy search failed for case {index}"));
+            elapsed += start.elapsed();
+            eligible_visits += receipt.expect("missing fuzzy search receipt").corpus;
+            if let Some(rank) = relevant_rank(
+                &case.query,
+                &case.required_stems,
+                hits.iter().map(|hit| hit.content.as_str()),
+            ) {
+                recalled += 1;
+                reciprocal += 1.0 / (rank + 1) as f64;
+            }
+        }
+        eprintln!(
+            "fuzzy_search_total eligible_row_visits={eligible_visits} elapsed_us={}",
+            elapsed.as_micros()
+        );
+        report_relevance("production", cases.held_out.len(), recalled, reciprocal);
+    }
+
+    #[test]
+    #[ignore = "requires private AISE_RELEVANCE_CASES and AISE_SQLITE_MIGRATION_BENCH_COPY"]
+    fn copied_current_corpus_fuzzy_query_benchmark() {
+        let path = benchmark_copy();
         let conn = Connection::open_with_flags(
             &path,
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
                 | rusqlite::OpenFlags::SQLITE_OPEN_PRIVATE_CACHE
                 | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )
-        .unwrap();
-        crate::sql_functions::register(&conn).unwrap();
+        .unwrap_or_else(|_| panic!("private benchmark operation failed"));
+        crate::sql_functions::register(&conn)
+            .unwrap_or_else(|_| panic!("private benchmark operation failed"));
         let version: i64 = conn
             .query_row("pragma user_version", [], |row| row.get(0))
-            .unwrap();
+            .unwrap_or_else(|_| panic!("private benchmark operation failed"));
         assert_eq!(version, 4, "benchmark copy must be migrated first");
 
         let sql = "with query_trigrams(term) as materialized (
@@ -849,141 +993,13 @@ mod tests {
               where score is not null
               order by score desc, exact_phrase desc, session_id asc, seq asc
               limit ?5";
-        struct FuzzyCase<'a> {
-            query: &'a str,
-            exhaustive_top_five: Option<[(&'a str, i64); 5]>,
-            required_stems: &'a [&'a str],
-            held_out: bool,
-        }
-
-        let cases = [
-            FuzzyCase {
-                query: "fable",
-                exhaustive_top_five: Some([
-                    ("claude-desktop:4b0688cc-34bf-4ac6-ad20-69f591eb8c08", 6),
-                    ("claude-desktop:896be1f0-627f-4c1f-aa24-3647686e08c3", 0),
-                    ("claude-desktop:896be1f0-627f-4c1f-aa24-3647686e08c3", 1),
-                    ("claude-desktop:896be1f0-627f-4c1f-aa24-3647686e08c3", 49),
-                    ("claude-desktop:a7be3fd5-61dd-453a-8823-6b9d372532f2", 6),
-                ]),
-                required_stems: &["fable"],
-                held_out: false,
-            },
-            FuzzyCase {
-                query: "magic values",
-                exhaustive_top_five: Some([
-                    ("claude:1c669182-8b13-487a-9c7d-e651edb56a2c", 49),
-                    ("claude:34a5c52f-8d7f-4a7d-b140-6b21481e97fb", 824),
-                    ("claude:34a5c52f-8d7f-4a7d-b140-6b21481e97fb", 829),
-                    ("claude:34a5c52f-8d7f-4a7d-b140-6b21481e97fb", 830),
-                    ("claude:34a5c52f-8d7f-4a7d-b140-6b21481e97fb", 942),
-                ]),
-                required_stems: &["magic", "values"],
-                held_out: false,
-            },
-            FuzzyCase {
-                query: "actully",
-                exhaustive_top_five: Some([
-                    ("claude:903dc049-c6a1-4e68-99eb-34aa121c5791", 606),
-                    ("claude-desktop:5732def7-87e4-4382-954c-5ca9ca0a5536", 125),
-                    ("claude:1746ada6-100e-4e3b-a697-644fb1b45fc8", 1345),
-                    ("claude:1ed0414b-4278-4a6a-a891-98bdc72b6dd2", 16500),
-                    ("claude:77cf49a5-19cb-4fa2-8d9c-1e59523d6693", 121),
-                ]),
-                required_stems: &["actully"],
-                held_out: false,
-            },
-            FuzzyCase {
-                query: "accelarate",
-                exhaustive_top_five: None,
-                required_stems: &["accelerat"],
-                held_out: false,
-            },
-            FuzzyCase {
-                query: "incrimental",
-                exhaustive_top_five: None,
-                required_stems: &["increment"],
-                held_out: false,
-            },
-            FuzzyCase {
-                query: "lifecylce",
-                exhaustive_top_five: None,
-                required_stems: &["lifecycle"],
-                held_out: false,
-            },
-            FuzzyCase {
-                query: "trigram accelration",
-                exhaustive_top_five: None,
-                required_stems: &["trigram", "accel"],
-                held_out: false,
-            },
-            FuzzyCase {
-                query: "timestamp normalisation",
-                exhaustive_top_five: None,
-                required_stems: &["timestamp", "normaliz"],
-                held_out: false,
-            },
-            // Deterministically selected from real user wording before this benchmark was run.
-            // These cases are not used to tune the candidate budget or SQL shape.
-            FuzzyCase {
-                query: "neccessary",
-                exhaustive_top_five: None,
-                required_stems: &["necess"],
-                held_out: true,
-            },
-            FuzzyCase {
-                query: "proabaly",
-                exhaustive_top_five: None,
-                required_stems: &["probab"],
-                held_out: true,
-            },
-            FuzzyCase {
-                query: "accellerate",
-                exhaustive_top_five: None,
-                required_stems: &["accelerat"],
-                held_out: true,
-            },
-            FuzzyCase {
-                query: "priorty",
-                exhaustive_top_five: None,
-                required_stems: &["priorit"],
-                held_out: true,
-            },
-            FuzzyCase {
-                query: "matinainer",
-                exhaustive_top_five: None,
-                required_stems: &["maintain"],
-                held_out: true,
-            },
-            FuzzyCase {
-                query: "incrmentally",
-                exhaustive_top_five: None,
-                required_stems: &["increment"],
-                held_out: true,
-            },
-            FuzzyCase {
-                query: "teh correct naming",
-                exhaustive_top_five: None,
-                required_stems: &["correct", "naming"],
-                held_out: true,
-            },
-            FuzzyCase {
-                query: "asymptotic performnce",
-                exhaustive_top_five: None,
-                required_stems: &["asymptotic", "perform"],
-                held_out: true,
-            },
-        ];
+        let cases = relevance_cases();
         let mut held_out_reciprocal_rank = 0.0_f64;
         let mut held_out_recalled = 0_usize;
         let mut held_out_count = 0_usize;
-        for case in cases {
-            let FuzzyCase {
-                query,
-                exhaustive_top_five: expected,
-                required_stems,
-                held_out,
-            } = case;
+        for (index, case) in cases.development.iter().chain(&cases.held_out).enumerate() {
+            let query = case.query.as_str();
+            let held_out = index >= cases.development.len();
             // The needle rule the shipped scorer uses, applied to the candidate trigrams, the
             // bound needle below, and the expected-result check further down. Lowercasing
             // instead writes a word-final `Σ` as `ς`, which is a spelling the production path
@@ -997,14 +1013,17 @@ mod tests {
                 .collect();
             trigrams.sort_unstable();
             trigrams.dedup();
-            let trigrams_json = serde_json::to_string(&trigrams).unwrap();
+            let trigrams_json = serde_json::to_string(&trigrams)
+                .unwrap_or_else(|_| panic!("private benchmark operation failed"));
             let word_match = query
                 .split_whitespace()
                 .map(|term| format!("\"{}\"", term.replace('"', "\"\"")))
                 .collect::<Vec<_>>()
                 .join(" AND ");
             let started = std::time::Instant::now();
-            let mut stmt = conn.prepare(sql).unwrap();
+            let mut stmt = conn
+                .prepare(sql)
+                .unwrap_or_else(|_| panic!("private benchmark operation failed"));
             let rows: Vec<(i64, String, i64, i64, i64, String, bool)> = stmt
                 .query_map(
                     params![
@@ -1027,37 +1046,27 @@ mod tests {
                         ))
                     },
                 )
-                .unwrap()
+                .unwrap_or_else(|_| panic!("private query failed for case {index}"))
                 .collect::<rusqlite::Result<_>>()
-                .unwrap();
+                .unwrap_or_else(|_| panic!("private benchmark operation failed"));
             let elapsed = started.elapsed();
-            let identities: Vec<_> = rows.iter().map(|row| (row.1.as_str(), row.2)).collect();
-            if query == "actully" {
-                assert_eq!(
-                    identities.first(),
-                    expected.as_ref().and_then(|rows| rows.first()),
-                    "the exact typo discussion must remain the first bounded result"
-                );
-            } else if let Some(expected) = expected {
-                assert_eq!(
-                    &identities[..expected.len()],
-                    &expected,
-                    "candidate/scorer parity for {query:?}"
-                );
-            } else {
-                assert!(
-                    !rows.is_empty(),
-                    "relevance probe returned no rows for {query:?}"
-                );
-            }
-            let relevant_rank = rows.iter().position(|row| {
-                let content = crate::util::fold_caseless(&row.5);
-                content.contains(&crate::util::fold_caseless(query))
-                    || required_stems.iter().all(|stem| content.contains(stem))
-            });
+            assert!(!rows.is_empty(), "no hits for case {index}");
+            assert!(
+                rows.len() >= case.expected_prefix.len()
+                    && rows
+                        .iter()
+                        .zip(&case.expected_prefix)
+                        .all(|(row, expected)| row.1 == expected.0 && row.2 == expected.1),
+                "candidate/scorer parity failed for case {index}"
+            );
+            let relevant_rank = relevant_rank(
+                query,
+                &case.required_stems,
+                rows.iter().map(|row| row.5.as_str()),
+            );
             assert!(
                 relevant_rank.is_some(),
-                "top-ten results for {query:?} contain neither the exact remembered phrase nor all corrected stems {required_stems:?}"
+                "no relevant top-ten result for case {index}"
             );
             if held_out {
                 held_out_count += 1;
@@ -1066,9 +1075,8 @@ mod tests {
                     held_out_reciprocal_rank += 1.0 / (rank + 1) as f64;
                 }
             }
-            let first_preview: String = rows[0].5.chars().take(160).collect();
             eprintln!(
-                "fuzzy_query_benchmark query={query:?} elapsed_us={} returned={} saturated={} fullscan_steps={} sort_operations={} first={first_preview:?}",
+                "fuzzy_query_benchmark case={index} elapsed_us={} returned={} saturated={} fullscan_steps={} sort_operations={}",
                 elapsed.as_micros(),
                 rows.len(),
                 rows[0].6,
@@ -1076,22 +1084,12 @@ mod tests {
                 stmt.get_status(StatementStatus::Sort),
             );
         }
-        let recall_at_10 = held_out_recalled as f64 / held_out_count as f64;
-        let mean_reciprocal_rank = held_out_reciprocal_rank / held_out_count as f64;
-        eprintln!(
-            "held_out_fuzzy_quality cases={held_out_count} recall_at_10={recall_at_10:.3} mrr={mean_reciprocal_rank:.3}"
+        report_relevance(
+            "legacy_sql",
+            held_out_count,
+            held_out_recalled,
+            held_out_reciprocal_rank,
         );
-        eprintln!(
-            "AISE_BENCHMARK_JSON={}",
-            serde_json::json!({
-                "kind": "fuzzy_relevance",
-                "held_out_cases": held_out_count,
-                "recall_at_10": recall_at_10,
-                "mrr": mean_reciprocal_rank,
-            })
-        );
-        assert_eq!(recall_at_10, 1.0);
-        assert!(mean_reciprocal_rank >= 0.5, "MRR={mean_reciprocal_rank}");
     }
 
     #[test]
