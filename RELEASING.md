@@ -377,6 +377,37 @@ Before tagging, confirm:
   comparison or process failures. A release whose diff cannot change a
   hot path can record that reasoning instead of a measurement, naming the diff.
 
+### Reproducing held-out fuzzy relevance
+
+Ordinary tests use synthetic data. The optional private evaluation requires a matching
+frozen corpus and independently reviewed judgments. Keep both outside the checkout in
+owner-only storage. Set `AISE_RELEVANCE_CASES` to a private JSON file with two arrays,
+`development` and `held_out`, each containing eight cases. Each case has a unique nonempty
+`query`, a nonempty array of case-folded `required_stems`, and optionally an
+`expected_prefix` array of [session ID, message sequence] pairs for historical parity.
+Freeze these inputs before testing. The renderer checks aggregate metrics and cannot
+authenticate the corpus or the independence of the judgments.
+
+Set `AISE_SQLITE_MIGRATION_BENCH_COPY` to an independent disposable SQLite backup with
+`bench` in its filename. Never use a live index, symlink or hard link. The first command
+rewrites its input and is only needed for the historical SQL probe on a generation-two
+backup. Skip migration for a generation-four copy. For production alone, run only the
+third command on a compatible read-only copy.
+
+```bash
+cargo test --locked --release -p ai-session-search --lib copied_current_corpus_migration_benchmark -- --ignored --nocapture
+cargo test --locked --release -p ai-session-search --lib copied_current_corpus_fuzzy_query_benchmark -- --ignored --nocapture
+cargo test --locked --release -p ai-session-search --lib copied_corpus_production_fuzzy_relevance -- --ignored --nocapture
+```
+
+Check each exit status. The second command checks historical SQL and frozen message identities.
+The third scores all eligible messages through the current Rust API. Only the production
+scorer can pass the gate. Save the third command’s single
+`AISE_BENCHMARK_JSON=` line as a durable local artifact with the candidate revision and pass
+that file to the renderer with `--relevance-log`. Keep the database and full logs private.
+All eight cases must run. Require Recall@10 of 1.0 and mean reciprocal rank of at least 0.5.
+If the corpus is unavailable, report the missing evidence and leave the gate closed.
+
 ## TestPyPI rehearsal
 
 crates.io has no test registry, so only the Python half can be rehearsed. The tag push rehearses

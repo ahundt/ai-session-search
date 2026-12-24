@@ -4722,7 +4722,7 @@ fn record_refreshed_version(receipt_path: &Path, version: &str) {
         let _ = crate::durable_fs::atomic_write_file(
             &marker,
             format!("{version}\n").as_bytes(),
-            crate::durable_fs::AtomicWriteMode::Replace,
+            crate::durable_fs::AtomicWriteMode::ReplaceCache,
         );
     }
 }

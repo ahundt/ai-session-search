@@ -6073,7 +6073,7 @@ fn session_kinds_schema() -> Value {
 fn parent_session_id_schema() -> Value {
     json!({
         "type": "string",
-        "description": "Only runs spawned by this exact session, given as that session's id (the `id` field, e.g. 'claude:7e745098-...'). Answers 'what did this session delegate'. Omit to match sessions with any parent or none. If session_kinds is nonempty, include 'subagent'."
+        "description": "Only runs spawned by this exact session, given as that session's id (the `id` field, e.g. 'claude:f1000010-...'). Answers 'what did this session delegate'. Omit to match sessions with any parent or none. If session_kinds is nonempty, include 'subagent'."
     })
 }
 

@@ -482,15 +482,24 @@ def test_release_runner_accumulates_cpu_across_tree_total_resets(
         def poll() -> int | None:
             return next(polls)
 
-        @staticmethod
-        def communicate() -> tuple[bytes, bytes]:
-            return b"", b""
-
     monkeypatch.setattr(benchmark.subprocess, "Popen", lambda *_args, **_kwargs: Child())
     monkeypatch.setattr(benchmark, "process_tree_resources", lambda _pid: next(resources))
     monkeypatch.setattr(benchmark.time, "sleep", lambda _seconds: None)
     sample = benchmark.sample_process(["ignored"])
     assert sample["cpu_seconds"] == 6.0
+
+
+def test_release_runner_captures_more_than_a_pipe_of_output_without_stalling() -> None:
+    # Bound the outer runner so a pipe regression fails instead of hanging CI.
+    script = """
+import sys
+from scripts.benchmark_release import sample_process
+sample = sample_process([sys.executable, "-c", "import sys; sys.stdout.write('x'*1048576); sys.stderr.write('y'*1048576)"])
+assert sample["exit_code"] == 0
+assert sample["stdout_bytes"] == sample["stderr_bytes"] == 1048576
+assert sample["stderr"] == "y" * 4000
+"""
+    subprocess.run([sys.executable, "-c", script], cwd=ROOT, check=True, timeout=30)
 
 
 def test_release_runner_promotes_inner_tui_resource_measurements() -> None:
@@ -1310,9 +1319,41 @@ def test_renderer_loads_structured_relevance_result(tmp_path: Path) -> None:
         "recall_at_10": 1.0,
         "mrr": 0.75,
     }
+    # The historical bounded SQL probe can pass when production search misses cases.
+    assert not renderer.relevance_gate(log)
+    row = renderer.load_relevance(log)
+    for scorer, expected in [("legacy_sql", False), ("production", True)]:
+        row["scorer"] = scorer
+        log.write_text("AISE_BENCHMARK_JSON=" + json.dumps(row))
+        assert renderer.relevance_gate(log) is expected
+    row["recall_at_10"] = 0.625
+    log.write_text("AISE_BENCHMARK_JSON=" + json.dumps(row))
+    assert not renderer.relevance_gate(log)
     log.write_text("no structured result\n")
     with pytest.raises(ValueError, match="fuzzy_relevance"):
         renderer.load_relevance(log)
+
+
+@pytest.mark.parametrize("field,value", [("held_out_cases", 1), ("mrr", 1.1), ("mrr", True), ("recall_at_10", -1)])
+def test_renderer_rejects_incomplete_or_invalid_relevance(tmp_path: Path, field: str, value: object) -> None:
+    renderer = load_script("render_benchmark_report.py")
+    log = tmp_path / "relevance.log"
+    row: dict[str, object] = {"kind": "fuzzy_relevance", "held_out_cases": 8, "recall_at_10": 1.0, "mrr": 0.75}
+    row[field] = value
+    log.write_text("AISE_BENCHMARK_JSON=" + json.dumps(row))
+    with pytest.raises(ValueError, match="fuzzy relevance"):
+        renderer.relevance_gate(log)
+
+
+def test_relevance_report_omits_private_input_labels(tmp_path: Path) -> None:
+    renderer = load_script("render_benchmark_report.py")
+    log = tmp_path / "synthetic-private-name.log"
+    row = {"kind": "fuzzy_relevance", "held_out_cases": 8, "recall_at_10": 1.0,
+           "mrr": 0.75, "scorer": "synthetic-private-label"}
+    log.write_text("AISE_BENCHMARK_JSON=" + json.dumps(row))
+    report = "\n".join(renderer.relevance_lines(log))
+    assert "synthetic-private" not in report
+    assert not renderer.relevance_gate(log)
 
 
 def test_renderer_missing_relevance_evidence_fails_closed() -> None:
@@ -1414,7 +1455,7 @@ def test_renderer_refuses_a_release_go_decision_for_private_fixture_artifacts(
         "peak_processes": 1,
         "repetition": 0,
     }
-    rows = []
+    rows: list[dict[str, Any]] = []
     for build in ("baseline", "candidate"):
         rows.extend(
             [
@@ -1460,6 +1501,19 @@ def test_renderer_refuses_a_release_go_decision_for_private_fixture_artifacts(
     assert "nine-repetition" not in report
     assert "The measured benchmark table is a regression signal" in report
     assert "private_local_fixture" in report
+    assert evidence.name not in report
+    portable = tmp_path / "generated.jsonl"
+    for row in rows:
+        if row["kind"] == "run":
+            row["artifact_privacy"] = {"classification": "portable_generated", "publishable": True}
+    portable.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    for baseline, overlays in [(evidence, []), (portable, [evidence])]:
+        report = renderer.render(
+            baseline, portable, "baseline", "candidate", [], {}, overlays, [], [], None,
+        )
+        assert "publishable generated fixture: no" in report
+        assert evidence.name not in report
+
 
 
 def test_renderer_separates_reviewed_result_differences_from_regressions(tmp_path: Path) -> None:

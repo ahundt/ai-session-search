@@ -100,13 +100,22 @@ impl<'a> IndexCoordinator<'a> {
         Self { config }
     }
 
-    pub(crate) fn inspect_schema(&self) -> Result<SchemaState> {
+    #[cfg(test)]
+    fn inspect_schema(&self) -> Result<SchemaState> {
+        self.inspect_schema_with_reader().map(|(state, _)| state)
+    }
+
+    /// Return the read-only connection that inspected this file. A service opening a reader
+    /// can keep its parsed schema and need not reopen a path that could have been replaced.
+    pub(crate) fn inspect_schema_with_reader(
+        &self,
+    ) -> Result<(SchemaState, Option<rusqlite::Connection>)> {
         let path = self.config.db_path();
         if !path
             .try_exists()
             .with_context(|| format!("failed to inspect index path {}", path.display()))?
         {
-            return Ok(SchemaState::Missing);
+            return Ok((SchemaState::Missing, None));
         }
 
         let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
@@ -115,7 +124,7 @@ impl<'a> IndexCoordinator<'a> {
             | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
         let conn = rusqlite::Connection::open_with_flags(&path, flags)
             .with_context(|| format!("failed to open index {} read-only", path.display()))?;
-        match conn.query_row("pragma user_version", [], |row| row.get::<_, i64>(0)) {
+        let state = match conn.query_row("pragma user_version", [], |row| row.get::<_, i64>(0)) {
             Ok(version) if version == SCHEMA_VERSION => {
                 let writable = crate::db::index_write_compatible(&conn)?;
                 match current_schema_layout_problem(&conn)? {
@@ -164,7 +173,8 @@ impl<'a> IndexCoordinator<'a> {
             Err(error) => Err(error).with_context(|| {
                 format!("failed to inspect schema generation in {}", path.display())
             }),
-        }
+        }?;
+        Ok((state, Some(conn)))
     }
 
     pub(crate) fn with_elected_writer<T>(
@@ -2760,7 +2770,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("codex");
         std::fs::create_dir_all(&root).unwrap();
-        let id = "019efd97-d602-7922-89dd-467272106505";
+        let id = "f1000001-0000-4000-8000-000000000001";
         let path = root.join(format!("rollout-2026-06-25T03-04-06-{id}.jsonl"));
         let mut initial =
             format!("{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{id}\"}}}}\n");
@@ -3541,8 +3551,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("codex");
         std::fs::create_dir_all(&root).unwrap();
-        let parent = "019f4a0e-d714-7cc3-8003-543a04a1a822";
-        let own = "019f5ce8-afff-76a3-86f2-174307f3fa08";
+        let parent = "f1000002-0000-4000-8000-000000000003";
+        let own = "f1000003-0000-4000-8000-000000000005";
         let path = root.join(format!("rollout-{own}.jsonl"));
         let parent_path = root.join(format!("rollout-{parent}.jsonl"));
         let records = [
@@ -3592,7 +3602,7 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let root = dir.path().join("codex");
             std::fs::create_dir_all(&root).unwrap();
-            let own = "019f5ce8-afff-76a3-86f2-174307f3fa09";
+            let own = "f1000003-0000-4000-8000-000000000006";
             let path = root.join(format!("rollout-{own}.jsonl"));
             let mut initial = format!(
                 "{}\n{}\n",
@@ -3676,7 +3686,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("codex");
         std::fs::create_dir_all(&root).unwrap();
-        let id = "019efd97-d602-7922-89dd-467272106505";
+        let id = "f1000001-0000-4000-8000-000000000001";
         let path = root.join(format!("rollout-2026-06-25T03-04-06-{id}.jsonl"));
         // Explicit ordering places the changed provenance beyond the head fingerprint.
         let header = format!(
@@ -3787,7 +3797,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("codex");
         std::fs::create_dir_all(&root).unwrap();
-        let id = "019efd97-d602-7922-89dd-467272106505";
+        let id = "f1000001-0000-4000-8000-000000000001";
         let path = root.join(format!("rollout-2026-06-25T03-04-06-{id}.jsonl"));
         let spawn_source = serde_json::json!({
             "subagent": {
@@ -4363,7 +4373,7 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let root = dir.path().join("codex");
             std::fs::create_dir_all(&root).unwrap();
-            let id = "019efd97-d602-7922-89dd-467272106505";
+            let id = "f1000001-0000-4000-8000-000000000001";
             let path = root.join(format!("rollout-2026-06-25T03-04-06-{id}.jsonl"));
             std::fs::write(
                 &path,
@@ -5187,11 +5197,11 @@ mod tests {
         let codex_root = dir.path().join("codex");
         std::fs::create_dir_all(&codex_root).unwrap();
         let plain = codex_root
-            .join("rollout-2026-06-25T03-04-06-019efd97-d602-7922-89dd-467272106505.jsonl");
+            .join("rollout-2026-06-25T03-04-06-f1000001-0000-4000-8000-000000000001.jsonl");
         std::fs::write(
             &plain,
             concat!(
-                r#"{"type":"session_meta","payload":{"id":"019efd97-d602-7922-89dd-467272106505","timestamp":"2026-06-25T07:00:00.000Z","cwd":"/tmp/proj"}}"#,
+                r#"{"type":"session_meta","payload":{"id":"f1000001-0000-4000-8000-000000000001","timestamp":"2026-06-25T07:00:00.000Z","cwd":"/tmp/proj"}}"#,
                 "\n",
                 r#"{"timestamp":"2026-06-25T07:00:01.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"text","text":"do the thing"}]}}"#,
                 "\n",
@@ -5269,13 +5279,19 @@ mod tests {
         let config = config_with_no_providers(&db_path);
         let coordinator = IndexCoordinator::new(&config);
 
-        assert_eq!(coordinator.inspect_schema().unwrap(), SchemaState::Missing);
+        let (state, reader) = coordinator.inspect_schema_with_reader().unwrap();
+        assert_eq!(state, SchemaState::Missing);
+        assert!(reader.is_none());
         assert!(!db_path.exists());
 
         let db = Db::open(&db_path).unwrap();
         db.mark_schema_current().unwrap();
         drop(db);
-        assert_eq!(coordinator.inspect_schema().unwrap(), SchemaState::Current);
+        let (state, reader) = coordinator.inspect_schema_with_reader().unwrap();
+        assert_eq!(state, SchemaState::Current);
+        let reader = reader.unwrap();
+        assert!(reader.is_readonly(rusqlite::MAIN_DB).unwrap());
+        drop(reader);
 
         for version in 1..crate::db::SCHEMA_VERSION {
             let legacy_path = dir.path().join(format!("v{version}.db"));
@@ -6173,7 +6189,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let db_path = dir.path().join("index.db");
         let claude_root = dir.path().join("claude");
-        let parent = "5137d2d7-7297-4bac-9995-87347d0b6f5f";
+        let parent = "f100000b-0000-4000-8000-00000000000f";
         let runs = claude_root.join(parent).join("subagents");
         std::fs::create_dir_all(&runs).unwrap();
 
@@ -6187,11 +6203,11 @@ mod tests {
         )
         .unwrap();
         // A spawned run, which outlives its spawner more often than not.
-        let run_file = runs.join("agent-a47504e0af44bd955.jsonl");
+        let run_file = runs.join("agent-a0000000000000018.jsonl");
         std::fs::write(
             &run_file,
             format!(
-                r#"{{"sessionId":"{parent}","isSidechain":true,"agentId":"a47504e0af44bd955","cwd":"/tmp/project","type":"user","message":{{"role":"user","content":"run-needle"}}}}
+                r#"{{"sessionId":"{parent}","isSidechain":true,"agentId":"a0000000000000018","cwd":"/tmp/project","type":"user","message":{{"role":"user","content":"run-needle"}}}}
 "#
             ),
         )
@@ -6216,7 +6232,7 @@ mod tests {
             before,
             vec![
                 format!("claude:{parent}"),
-                format!("claude:{parent}/agent-a47504e0af44bd955"),
+                format!("claude:{parent}/agent-a0000000000000018"),
             ],
             "both the spawner and its run are indexed to begin with"
         );
@@ -7130,7 +7146,7 @@ mod tests {
         let claude_root = dir.path().join("claude");
         let project = claude_root.join("-tmp-project");
         std::fs::create_dir_all(&project).unwrap();
-        let shared = "3f260ba5-b3b0-4e79-9488-b9832ded0835";
+        let shared = "f100000a-0000-4000-8000-00000000000e";
         for name in [shared, "aaaaaaaa-1111-2222-3333-444444444444"] {
             std::fs::write(
                 project.join(format!("{name}.jsonl")),

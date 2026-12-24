@@ -959,7 +959,7 @@ where
         .chain(global_tokens)
         .chain(command_tokens.iter().cloned())
         .collect::<Vec<_>>();
-    let mut command = cli_command();
+    let mut command = cli_command(grammar);
     let mut matches = command
         .try_get_matches_from_mut(&normalized)
         .map_err(|error| clarify_mistaken_argument(error, &command_tokens))?;
@@ -1815,7 +1815,7 @@ fn validate_root_options(cli: &Cli) -> Result<()> {
 /// accepts; the root lists all. The options stay parseable everywhere, so a misplaced one still
 /// reaches `validate_root_options` and its "does not apply" message rather than clap's generic
 /// unknown-argument error. Visits each command once.
-fn cli_command() -> clap::Command {
+fn cli_command(root: clap::Command) -> clap::Command {
     /// Gives `command` a hidden copy of each global option that neither it nor any command below
     /// it accepts. Clap propagates a global option only into a subcommand that lacks one with the
     /// same id, so the hidden copy is what that subcommand keeps, and it still parses and reaches
@@ -1826,23 +1826,18 @@ fn cli_command() -> clap::Command {
         path: &mut Vec<String>,
         globals: &[clap::Arg],
     ) -> (clap::Command, Vec<RootOption>) {
-        let children: Vec<String> = command
-            .get_subcommands()
-            .map(|child| child.get_name().to_string())
-            .collect();
         let mut accepted = Vec::new();
-        if children.is_empty() {
-            let names: Vec<&str> = path.iter().map(String::as_str).collect();
-            accepted.extend_from_slice(root_options_for(&names));
-        }
-        for name in children {
-            path.push(name.clone());
-            command = command.mut_subcommand(&name, |child| {
+        if command.has_subcommands() {
+            command = command.mut_subcommands(|child| {
+                path.push(child.get_name().to_owned());
                 let (child, child_accepted) = hide_inapplicable(child, path, globals);
+                path.pop();
                 accepted.extend(child_accepted);
                 child
             });
-            path.pop();
+        } else {
+            let names: Vec<&str> = path.iter().map(String::as_str).collect();
+            accepted.extend_from_slice(root_options_for(&names));
         }
         if !path.is_empty() {
             for global in globals {
@@ -1863,7 +1858,6 @@ fn cli_command() -> clap::Command {
         (command, accepted)
     }
 
-    let root = Cli::command();
     let globals: Vec<clap::Arg> = root
         .get_arguments()
         .filter(|argument| argument.is_global_set())
@@ -3579,7 +3573,7 @@ mod tests {
                 ["--session-kind", "user"],
                 [
                     "--parent-session",
-                    "claude:7e745098-c299-4cf5-bdbe-5cdb1fb5a62d",
+                    "claude:f1000010-0000-4000-8000-000000000014",
                 ],
             ] {
                 let mut args = base.clone();

@@ -283,3 +283,22 @@ def test_populated_comparison_counts_duplicate_messages_outside_seed_sessions(tm
                            "select session_id,provider,seq,role,kind,content from messages where session_id='claude:additional'")
     observed = verify_upgrade_path.populated_index_snapshot(database)
     assert observed["messages"] != expected["messages"]
+
+
+def test_historical_install_uses_verifier_python_for_both_homes(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    commands: list[list[str]] = []
+
+    def populated(command: list[str], executable: Path) -> list[str]:
+        commands.append(command)
+        return []
+
+    def stop_after_help(command: list[str], environment: dict[str, str]) -> None:
+        commands.append(command)
+        raise verify_upgrade_path.UpgradeCheckUnavailable("stop after help")
+
+    monkeypatch.setattr(verify_upgrade_path, "check_populated_upgrade", populated)
+    monkeypatch.setattr(verify_upgrade_path, "_run", stop_after_help)
+    with pytest.raises(verify_upgrade_path.UpgradeCheckUnavailable, match="stop after help"):
+        verify_upgrade_path.check_upgrade("1.0.0rc1", tmp_path / "aise")
+    expected = ["uvx", "--quiet", "--python", sys.executable, "--from", "ai-session-search==1.0.0rc1", "aise"]
+    assert commands == [expected, [*expected, "integrations", "install", "--help"]]

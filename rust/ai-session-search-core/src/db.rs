@@ -1212,6 +1212,14 @@ impl Db {
                 path.display()
             )
         })?;
+        Self::from_read_only_connection(conn, busy_timeout_ms, runtime)
+    }
+
+    pub(crate) fn from_read_only_connection(
+        conn: Connection,
+        busy_timeout_ms: u64,
+        runtime: Arc<ExecutionRuntime>,
+    ) -> Result<Self> {
         conn.busy_timeout(Duration::from_millis(busy_timeout_ms))?;
         crate::sql_functions::register(&conn)?;
         index_write_compatible(&conn)?;
@@ -3667,7 +3675,7 @@ impl Db {
             self.ordered_page_index_hint(filters, order, content_prefilter.as_deref())?;
         let ranges = input_provenance_projection(filters);
         let mut sql = format!(
-            "select m.session_id, m.provider, m.seq, m.role, m.ts, m.tool_name, m.kind, m.tool_call_id, m.content{ranges}, m.id as message_row_id \
+            "select m.session_id, m.provider, m.seq, m.role, m.ts, m.tool_name, m.kind, m.tool_call_id, m.content, m.id as message_row_id{ranges} \
              from messages m{page_index_hint} where 1 = 1",
         );
         let mut args = Vec::new();
@@ -3932,7 +3940,7 @@ impl Db {
 
         let ranges = input_provenance_projection(filters);
         let mut sql = format!(
-            "select m.session_id, m.provider, m.seq, m.role, m.ts, m.tool_name, m.kind, m.tool_call_id, m.content{ranges}, m.id as message_row_id \
+            "select m.session_id, m.provider, m.seq, m.role, m.ts, m.tool_name, m.kind, m.tool_call_id, m.content, m.id as message_row_id{ranges} \
              from messages m where 1 = 1",
         );
         let mut args: Vec<Value> = Vec::new();
@@ -3953,7 +3961,7 @@ impl Db {
             Normalization::Smart,
             AtomKind::Fuzzy,
         );
-        let query_lower = fold_caseless(query);
+        let phrase = UnicodeLowerNeedle::from_lowered(&fold_caseless(query));
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(rusqlite::params_from_iter(args.iter()), row_to_message_hit)?;
         let mut batch = Vec::with_capacity(FUZZY_SCORE_BATCH_SIZE);
@@ -3968,14 +3976,13 @@ impl Db {
             corpus += 1;
             if fuzzy_batch_is_full(batch.len(), batch_bytes) {
                 batch_bytes = 0;
-                let scored = self.runtime.install(|| {
-                    score_fuzzy_message_hits(
-                        &pattern,
-                        &query_lower,
-                        std::mem::take(&mut batch),
-                        filters.input_scope(),
-                    )
-                })?;
+                let scored = score_fuzzy_message_hits(
+                    &self.runtime,
+                    &pattern,
+                    &phrase,
+                    std::mem::take(&mut batch),
+                    filters.input_scope(),
+                )?;
                 matched += scored.len() as i64;
                 top.extend(scored);
                 if top.len() >= top_k_compaction_threshold(ranked_limit) {
@@ -3984,9 +3991,13 @@ impl Db {
             }
         }
         if !batch.is_empty() {
-            let scored = self.runtime.install(|| {
-                score_fuzzy_message_hits(&pattern, &query_lower, batch, filters.input_scope())
-            })?;
+            let scored = score_fuzzy_message_hits(
+                &self.runtime,
+                &pattern,
+                &phrase,
+                batch,
+                filters.input_scope(),
+            )?;
             matched += scored.len() as i64;
             top.extend(scored);
         }
@@ -4282,7 +4293,7 @@ impl Db {
         }
         let provenance = input_provenance_projection(filters);
         let mut sql = format!(
-            "select m.session_id, m.provider, m.seq, m.role, m.ts, m.tool_name, m.kind, m.tool_call_id, m.content{provenance}, m.id as message_row_id \
+            "select m.session_id, m.provider, m.seq, m.role, m.ts, m.tool_name, m.kind, m.tool_call_id, m.content, m.id as message_row_id{provenance} \
              from messages m where 1 = 1",
         );
         let mut args = Vec::new();
@@ -4326,15 +4337,14 @@ impl Db {
             batch.push((corpus as usize, hit));
             corpus += 1;
             if fuzzy_batch_is_full(batch.len(), batch_bytes) {
-                let scored = self.runtime.install(|| {
-                    score_fuzzy_derived_hits(
-                        &pattern,
-                        &query_lower,
-                        field,
-                        filters.argument_path.as_deref(),
-                        std::mem::take(&mut batch),
-                    )
-                })?;
+                let scored = score_fuzzy_derived_hits(
+                    &self.runtime,
+                    &pattern,
+                    &query_lower,
+                    field,
+                    filters.argument_path.as_deref(),
+                    std::mem::take(&mut batch),
+                )?;
                 batch_bytes = 0;
                 matched += scored.len() as i64;
                 top.extend(scored);
@@ -4344,15 +4354,14 @@ impl Db {
             }
         }
         if !batch.is_empty() {
-            let scored = self.runtime.install(|| {
-                score_fuzzy_derived_hits(
-                    &pattern,
-                    &query_lower,
-                    field,
-                    filters.argument_path.as_deref(),
-                    batch,
-                )
-            })?;
+            let scored = score_fuzzy_derived_hits(
+                &self.runtime,
+                &pattern,
+                &query_lower,
+                field,
+                filters.argument_path.as_deref(),
+                batch,
+            )?;
             matched += scored.len() as i64;
             top.extend(scored);
         }
@@ -4391,7 +4400,7 @@ impl Db {
         let provenance = input_provenance_projection(filters);
         let mut sql = format!(
             "select m.session_id, m.provider, m.seq, m.role, m.ts, m.tool_name,
-                    m.kind, m.tool_call_id, m.content{provenance}, m.id as message_row_id
+                    m.kind, m.tool_call_id, m.content, m.id as message_row_id{provenance}
                from messages m
               where m.tool_name is not null",
         );
@@ -4406,12 +4415,13 @@ impl Db {
             AtomKind::Fuzzy,
         );
         let scored = score_fuzzy_derived_hits(
+            &self.runtime,
             &pattern,
             &fold_caseless(query),
             SearchField::ToolName,
             None,
             rows.into_iter().enumerate().collect(),
-        );
+        )?;
         Ok(finish_fuzzy_hits(
             scored,
             fuzzy_ranked_limit(filters)?,
@@ -4519,7 +4529,7 @@ impl Db {
             let provenance = input_provenance_projection(filters);
             let mut sql = format!(
                 "select m.session_id, m.provider, m.seq, m.role, m.ts, m.tool_name,
-                        m.kind, m.tool_call_id, m.content{provenance}, m.id as message_row_id
+                        m.kind, m.tool_call_id, m.content, m.id as message_row_id{provenance}
                    from json_each(?) selected
                    join messages m on m.tool_name = selected.value
                   where m.tool_name is not null",
@@ -5290,7 +5300,7 @@ impl Db {
                         )
                       )
                     end as content,
-                    m.id as message_id, m.id as message_row_id
+                    m.id as message_row_id
              from messages m
              where m.record_relation = 'original'
                and {copy_exclusion}
@@ -5319,7 +5329,7 @@ impl Db {
         // (session_id, seq) is not unique; the row id makes the order total, so a role filter
         // that reads idx_messages_role_ts cannot hand tied rows to the sort in timestamp order.
         sql.push_str(
-            " order by attributable.session_id, attributable.seq, attributable.message_id",
+            " order by attributable.session_id, attributable.seq, attributable.message_row_id",
         );
         if filters.limit > 0 {
             sql.push_str(" limit ? offset ?");
@@ -9673,7 +9683,7 @@ fn row_to_message_hit(row: &rusqlite::Row<'_>) -> rusqlite::Result<MessageHit> {
 }
 
 fn decode_db_enum<T>(
-    value: String,
+    value: impl AsRef<str>,
     column_index: usize,
     context: &'static str,
     decode: impl FnOnce(&str) -> std::result::Result<T, String>,
@@ -9683,7 +9693,7 @@ fn decode_db_enum<T>(
     // the fix is a full reparse. This wrapper only adds where the value was read. It must not
     // append its own `aise reindex --full` advice: for a provider that is the command that fails
     // the same way, which makes the advice circular.
-    decode(&value).map_err(|reason| {
+    decode(value.as_ref()).map_err(|reason| {
         rusqlite::Error::FromSqlConversionFailure(
             column_index,
             rusqlite::types::Type::Text,
@@ -9696,18 +9706,36 @@ fn decode_db_enum<T>(
     })
 }
 
+// Borrow transient fields for the duration of the row. Keep the same column-specific
+// type and UTF-8 errors as Row::get::<_, String> on malformed indexes.
+fn message_text<'a>(row: &'a rusqlite::Row<'_>, index: usize) -> rusqlite::Result<&'a str> {
+    match row.get_ref(index)? {
+        rusqlite::types::ValueRef::Text(bytes) => {
+            std::str::from_utf8(bytes).map_err(|error| rusqlite::Error::Utf8Error(index, error))
+        }
+        other => Err(rusqlite::Error::InvalidColumnType(
+            index,
+            row.as_ref().column_name(index)?.to_owned(),
+            other.data_type(),
+        )),
+    }
+}
+
 fn row_to_message_hit_at(row: &rusqlite::Row<'_>, offset: usize) -> rusqlite::Result<MessageHit> {
-    let ts: Option<String> = row.get(offset + 4)?;
+    let ts = match row.get_ref(offset + 4)? {
+        rusqlite::types::ValueRef::Null => None,
+        _ => parse_stored_timestamp(message_text(row, offset + 4)?),
+    };
     Ok(MessageHit {
-        row_id: row.get("message_row_id")?,
-        provenance: row
-            .as_ref()
-            .column_index("source_provenance")
-            .ok()
-            .map(
-                |index| -> rusqlite::Result<Box<crate::models::MessageProvenance>> {
-                    let json: String = row.get(index)?;
-                    serde_json::from_str(&json).map_err(|error| {
+        // Keep the fixed columns first. A name lookup scans the projection for every
+        // candidate, including all rows discarded by fuzzy ranking.
+        row_id: row.get(offset + 9)?,
+        provenance: (row.as_ref().column_count() > offset + 10)
+            .then(
+                || -> rusqlite::Result<Box<crate::models::MessageProvenance>> {
+                    let index = offset + 10;
+                    let json = message_text(row, index)?;
+                    serde_json::from_str(json).map_err(|error| {
                         rusqlite::Error::FromSqlConversionFailure(
                             index,
                             rusqlite::types::Type::Text,
@@ -9719,21 +9747,21 @@ fn row_to_message_hit_at(row: &rusqlite::Row<'_>, offset: usize) -> rusqlite::Re
             .transpose()?,
         session_id: row.get(offset)?,
         provider: decode_db_enum(
-            row.get::<_, String>(offset + 1)?,
+            message_text(row, offset + 1)?,
             offset + 1,
             "messages.provider",
             Provider::from_db_str,
         )?,
         seq: row.get(offset + 2)?,
         role: decode_db_enum(
-            row.get::<_, String>(offset + 3)?,
+            message_text(row, offset + 3)?,
             offset + 3,
             "messages.role",
             Role::from_db_str,
         )?,
-        ts: ts.as_deref().and_then(parse_stored_timestamp),
+        ts,
         tool_name: row.get(offset + 5)?,
-        kind: crate::models::MessageKind::from_db_str(&row.get::<_, String>(offset + 6)?),
+        kind: crate::models::MessageKind::from_db_str(message_text(row, offset + 6)?),
         tool_call_id: row.get(offset + 7)?,
         fuzzy_score: None,
         content: row.get(offset + 8)?,
@@ -9771,78 +9799,92 @@ fn json_projection_prefilter_groups(pattern: &str) -> Option<Vec<Vec<String>>> {
     (!groups.is_empty() && groups.iter().all(|group| !group.is_empty())).then_some(groups)
 }
 
+/// Every Rayon job allocates about 135 KiB of matcher scratch. On short rows the cost of
+/// waking a wide pool exceeds the scoring work. Run those batches on the caller with one
+/// matcher. Larger batches still split into about two jobs per worker, with identical scoring
+/// and ordinals on both paths. Checking lengths reads at most 512 headers, no message bytes.
+fn score_fuzzy_batch(
+    runtime: &ExecutionRuntime,
+    hits: Vec<(usize, MessageHit)>,
+    score: impl Fn(&mut (NucleoMatcher, Vec<char>), (usize, MessageHit)) -> Option<ScoredFuzzyHit>
+        + Sync
+        + Send,
+) -> Result<Vec<ScoredFuzzyHit>> {
+    const MIN_BYTES_PER_WORKER: usize = 8 * 1024;
+    let scratch = || (NucleoMatcher::new(NucleoConfig::DEFAULT), Vec::new());
+    let bytes = hits.iter().map(|(_, hit)| hit.content.len()).sum::<usize>();
+    if hits.len() <= 1 || bytes / runtime.worker_threads() < MIN_BYTES_PER_WORKER {
+        let mut state = scratch();
+        return Ok(hits
+            .into_iter()
+            .filter_map(|hit| score(&mut state, hit))
+            .collect());
+    }
+    let chunk = (hits.len() / runtime.worker_threads() / 2).max(1);
+    Ok(runtime.install(|| {
+        hits.into_par_iter()
+            .with_min_len(chunk)
+            .map_init(scratch, score)
+            .filter_map(std::convert::identity)
+            .collect()
+    })?)
+}
+
 /// Project and score one derived-field batch in parallel. For raw bytes `B_b`, rows `N_b`, and
 /// workers `P`, tool-argument projection plus fuzzy scoring does O(B_b + score(B_b)) aggregate
 /// work and ideal O((B_b + score(B_b))/P) scoring latency, excluding serial SQLite traversal and
 /// scheduling. Worker-local matcher/buffer state is O(P*Q); output retains only matching rows.
 fn score_fuzzy_derived_hits(
+    runtime: &ExecutionRuntime,
     pattern: &Pattern,
     query_lower: &str,
     field: SearchField,
     argument_path: Option<&str>,
     hits: Vec<(usize, MessageHit)>,
-) -> Vec<ScoredFuzzyHit> {
+) -> Result<Vec<ScoredFuzzyHit>> {
     let exact_phrase_needle = UnicodeLowerNeedle::from_lowered(query_lower);
-    hits.into_par_iter()
-        .map_init(
-            || (NucleoMatcher::new(NucleoConfig::DEFAULT), Vec::new()),
-            |(matcher, utf32_buf), (ordinal, mut hit)| {
-                let value = selected_message_field_parts(&hit, field, argument_path)?.into_owned();
-                utf32_buf.clear();
-                pattern
-                    .score(Utf32Str::new(&value, utf32_buf), matcher)
-                    .map(|score| {
-                        hit.fuzzy_score = Some(score);
-                        let exact_phrase = exact_phrase_needle.contains(&value);
-                        (hit, exact_phrase, ordinal)
-                    })
-            },
-        )
-        .filter_map(std::convert::identity)
-        .collect()
+    score_fuzzy_batch(runtime, hits, |(matcher, utf32_buf), (ordinal, mut hit)| {
+        let value = selected_message_field_parts(&hit, field, argument_path)?;
+        utf32_buf.clear();
+        let score = pattern.score(Utf32Str::new(&value, utf32_buf), matcher)?;
+        let exact_phrase = exact_phrase_needle.contains(&value);
+        hit.fuzzy_score = Some(score);
+        Some((hit, exact_phrase, ordinal))
+    })
 }
 
 fn score_fuzzy_message_hits(
+    runtime: &ExecutionRuntime,
     pattern: &Pattern,
-    query_lower: &str,
+    exact_phrase_needle: &UnicodeLowerNeedle,
     hits: Vec<(usize, MessageHit)>,
     input_scope: crate::models::MessageInputScope,
-) -> Vec<ScoredFuzzyHit> {
-    let exact_phrase_needle = UnicodeLowerNeedle::from_lowered(query_lower);
-    hits.into_par_iter()
-        .map_init(
-            || (NucleoMatcher::new(NucleoConfig::DEFAULT), Vec::new()),
-            |(matcher, utf32_buf), (ordinal, mut hit)| {
-                let (score, exact_phrase) = if input_scope == crate::models::MessageInputScope::Any
-                {
-                    let score = pattern.score(Utf32Str::new(&hit.content, utf32_buf), matcher);
-                    let exact_phrase =
-                        score.is_some() && exact_phrase_needle.contains(&hit.content);
-                    (score, exact_phrase)
-                } else {
-                    let regions =
-                        crate::message_search::matching_content_regions(&hit, input_scope);
-                    let score = regions
-                        .iter()
-                        .filter_map(|(_, text)| {
-                            utf32_buf.clear();
-                            pattern.score(Utf32Str::new(text, utf32_buf), matcher)
-                        })
-                        .max();
-                    let exact_phrase = score.is_some()
-                        && regions
-                            .iter()
-                            .any(|(_, text)| exact_phrase_needle.contains(text));
-                    (score, exact_phrase)
-                };
-                score.map(|score| {
-                    hit.fuzzy_score = Some(score);
-                    (hit, exact_phrase, ordinal)
+) -> Result<Vec<ScoredFuzzyHit>> {
+    score_fuzzy_batch(runtime, hits, |(matcher, utf32_buf), (ordinal, mut hit)| {
+        let (score, exact_phrase) = if input_scope == crate::models::MessageInputScope::Any {
+            let score = pattern.score(Utf32Str::new(&hit.content, utf32_buf), matcher);
+            let exact_phrase = score.is_some() && exact_phrase_needle.contains(&hit.content);
+            (score, exact_phrase)
+        } else {
+            let regions = crate::message_search::matching_content_regions(&hit, input_scope);
+            let score = regions
+                .iter()
+                .filter_map(|(_, text)| {
+                    utf32_buf.clear();
+                    pattern.score(Utf32Str::new(text, utf32_buf), matcher)
                 })
-            },
-        )
-        .filter_map(std::convert::identity)
-        .collect()
+                .max();
+            let exact_phrase = score.is_some()
+                && regions
+                    .iter()
+                    .any(|(_, text)| exact_phrase_needle.contains(text));
+            (score, exact_phrase)
+        };
+        score.map(|score| {
+            hit.fuzzy_score = Some(score);
+            (hit, exact_phrase, ordinal)
+        })
+    })
 }
 
 /// A fuzzy hit, whether it holds the query as an exact phrase, and its position in the SQL stream.
@@ -11701,6 +11743,24 @@ mod tests {
     }
 
     #[test]
+    fn borrowed_message_columns_keep_sqlite_type_and_utf8_diagnostics() {
+        let connection = Connection::open_in_memory().unwrap();
+        for sql in [
+            "select 42 as bad",
+            "select null as bad",
+            "select cast(x'ff' as text) as bad",
+        ] {
+            let mut stmt = connection.prepare(sql).unwrap();
+            let mut rows = stmt.query([]).unwrap();
+            let row = rows.next().unwrap().unwrap();
+            assert_eq!(
+                message_text(row, 0).unwrap_err(),
+                row.get::<_, String>(0).unwrap_err()
+            );
+        }
+    }
+
+    #[test]
     fn message_row_rejects_corrupt_provider_and_role_with_recovery_context() {
         let connection = Connection::open_in_memory().unwrap();
         // The recovery differs by column: an unknown provider was written by a newer aise and a
@@ -12458,6 +12518,8 @@ mod tests {
             ..Default::default()
         };
         let hits = db.search_messages("answer", &filters).unwrap();
+        assert_eq!(hits[0].row_id, 901);
+        assert_eq!(hits[0].provenance.as_ref().unwrap().content_parts.len(), 2);
         assert_eq!(
             hits.iter()
                 .map(|hit| (hit.seq, hit.role))
@@ -12494,6 +12556,8 @@ mod tests {
             )
             .unwrap();
         assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0].row_id, 901);
+        assert!(tools[0].provenance.is_none());
         assert_eq!(tools[0].role, Role::Tool);
         assert_eq!(
             db.search_attributable_human_messages("answer", &filters, false)
@@ -18173,6 +18237,20 @@ mod tests {
         assert_eq!(actual, expected);
         assert_eq!(one.worker_pool_build_count(), 1);
         assert_eq!(four.worker_pool_build_count(), 1);
+
+        // The same small rows do not justify starting a wide pool.
+        let wide = Db::open_with_threads(
+            &root.path().join("wide.db"),
+            TEST_BUSY_TIMEOUT_MS,
+            NonZeroUsize::new(16).unwrap(),
+        )
+        .unwrap();
+        seed(&wide);
+        assert_eq!(
+            identity(wide.search_messages("crgo tst wrkspce", &filters).unwrap()),
+            expected
+        );
+        assert_eq!(wide.worker_pool_build_count(), 0);
     }
 
     #[test]
@@ -18830,9 +18908,14 @@ mod tests {
                 )
                 .unwrap();
             for seq in 0..1_205_i64 {
-                insert
-                    .execute(params![seq, format!("abc candidate {seq:04}")])
-                    .unwrap();
+                // Fill the first batch with strong matches, then supply weaker
+                // subsequences and one late tie across a compaction boundary.
+                let text = if seq < 512 || seq == 1204 {
+                    "abc"
+                } else {
+                    "a---b---c"
+                };
+                insert.execute(params![seq, text]).unwrap();
             }
         }
         tx.commit().unwrap();
@@ -18850,6 +18933,22 @@ mod tests {
             .unwrap();
 
         assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].seq, 0);
+        // Compare the bounded page with the complete ranking across batches.
+        let all = db
+            .search_messages(
+                "abc",
+                &MessageFilters {
+                    match_mode: MessageSearchMode::Fuzzy,
+                    limit: 2_000,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(all.len(), 1_205);
+        assert!(all[0].fuzzy_score > all.last().unwrap().fuzzy_score);
+        assert_eq!(all[512].seq, 1204);
+        assert_eq!(serialized_hits(&hits), serialized_hits(&all[..1]));
         let explain = explain.unwrap();
         assert_eq!(
             explain.prefilter_skipped.as_deref(),

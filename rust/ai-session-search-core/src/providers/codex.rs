@@ -2882,7 +2882,7 @@ mod tests {
     fn a_compressed_rollout_is_discovered_and_parses_like_its_plain_bytes() {
         let temp = tempdir().unwrap();
         let root = temp.path().join("sessions");
-        let session_id = "019efd97-d602-7922-89dd-467272106505";
+        let session_id = "f1000001-0000-4000-8000-000000000001";
         let plain = write_rollout(&root, session_id, "/rollout", "compressed prompt");
         let adapter = CodexAdapter::new(vec![root.clone()]);
         let from_plain = adapter.parse(&adapter.discover()[0]);
@@ -2917,7 +2917,7 @@ mod tests {
         let root = temp.path().join("sessions");
         fs::create_dir_all(&root).unwrap();
         let path =
-            root.join("rollout-2026-08-04T00-00-00-019efd97-d602-7922-89dd-467272106505.jsonl.zst");
+            root.join("rollout-2026-08-04T00-00-00-f1000001-0000-4000-8000-000000000001.jsonl.zst");
         fs::write(&path, b"not a zstd stream at all").unwrap();
         let adapter = CodexAdapter::new(vec![root]);
         let sources = adapter.discover();
@@ -2938,7 +2938,7 @@ mod tests {
     #[test]
     fn metadata_is_scoped_to_each_configured_codex_home() {
         let temp = tempdir().unwrap();
-        let session_id = "019efd97-d602-7922-89dd-467272106505";
+        let session_id = "f1000001-0000-4000-8000-000000000001";
         let home_a = temp.path().join("home-a");
         let home_b = temp.path().join("home-b");
         let root_a = home_a.join("sessions");
@@ -2974,7 +2974,7 @@ mod tests {
         let root = home.join("sessions");
         write_rollout(
             &root,
-            "019efd97-d602-7922-89dd-467272106505",
+            "f1000001-0000-4000-8000-000000000001",
             "/rollout",
             "fallback title",
         );
@@ -3042,8 +3042,8 @@ mod tests {
     fn forked_session_keeps_its_own_id_not_the_parents() {
         let temp = tempdir().unwrap();
         let root = temp.path().to_path_buf();
-        let own = "019f5ce8-afff-76a3-86f2-174307f3fa07";
-        let parent = "019f4a0e-d714-7cc3-8003-543a04a1a821";
+        let own = "f1000003-0000-4000-8000-000000000004";
+        let parent = "f1000002-0000-4000-8000-000000000002";
         let file = root.join(format!("rollout-2026-07-13T15-16-21-{own}.jsonl"));
         // Field order and shape copied from a real forked rollout: the fork's own meta names
         // the parent in session_id/forked_from_id while `id` is its own; the second meta is
@@ -3132,8 +3132,8 @@ mod tests {
         use crate::models::MessageRecordRelation;
         let temp = tempdir().unwrap();
         let root = temp.path().to_path_buf();
-        let own = "019f5ce8-afff-76a3-86f2-174307f3fa08";
-        let parent = "019f4a0e-d714-7cc3-8003-543a04a1a822";
+        let own = "f1000003-0000-4000-8000-000000000005";
+        let parent = "f1000002-0000-4000-8000-000000000003";
         let file = root.join(format!("rollout-2026-07-13T15-16-21-{own}.jsonl"));
         let lines = [
             json!({"timestamp":"2026-07-13T19:16:21.425Z","type":"session_meta","payload":{"id":own,"forked_from_id":parent,"timestamp":"2026-07-13T19:16:21.181Z","cwd":"/tmp/fork","source":{"subagent":{"thread_spawn":{"parent_thread_id":parent,"agent_nickname":"worker"}}}}}),
@@ -3179,13 +3179,13 @@ mod tests {
     fn indexes_function_call_output_as_tool_message_with_name() {
         let temp = tempdir().unwrap();
         let root = temp.path().to_path_buf();
-        let session_id = "019efd97-d602-7922-89dd-467272106505";
+        let session_id = "f1000001-0000-4000-8000-000000000001";
         // Real codex shapes: a function_call (name + call_id) then its function_call_output
         // (call_id + string output), plus a normal user message.
         let file = root.join(format!("rollout-2026-06-25T03-04-06-{session_id}.jsonl"));
         fs::write(
             &file,
-            r#"{"type":"session_meta","payload":{"id":"019efd97-d602-7922-89dd-467272106505","timestamp":"2026-06-25T07:00:00.000Z","cwd":"/tmp/proj"}}
+            r#"{"type":"session_meta","payload":{"id":"f1000001-0000-4000-8000-000000000001","timestamp":"2026-06-25T07:00:00.000Z","cwd":"/tmp/proj"}}
 {"timestamp":"2026-06-25T07:06:23.136Z","type":"response_item","payload":{"type":"function_call","id":"fc_1","name":"exec_command","call_id":"call_1","arguments":"{\"cmd\":\"ls\"}"}}
 {"timestamp":"2026-06-25T07:06:23.197Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_1","output":"Cargo.toml\nsrc"}}
 {"timestamp":"2026-06-25T07:06:24.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"text","text":"list the files"}]}}
@@ -3249,12 +3249,12 @@ mod tests {
     fn native_content_metadata_overrides_user_role_and_preserves_regions() {
         let temp = tempdir().unwrap();
         let root = temp.path().to_path_buf();
-        let session_id = "019efd97-d602-7922-89dd-467272106505";
+        let session_id = "f1000001-0000-4000-8000-000000000001";
         let file = root.join(format!("rollout-2026-06-25T03-04-06-{session_id}.jsonl"));
         fs::write(
             &file,
             concat!(
-                r#"{"type":"session_meta","payload":{"id":"019efd97-d602-7922-89dd-467272106505","cwd":"/tmp/proj"}}"#,
+                r#"{"type":"session_meta","payload":{"id":"f1000001-0000-4000-8000-000000000001","cwd":"/tmp/proj"}}"#,
                 "\n",
                 r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"direct-é"},{"type":"input_text","text":" same-token"},{"type":"input_text","text":" same-token"}],"internal_chat_message_metadata_passthrough":{"content_item_metadata":[{"provenance":{"type":"user"}},{"provenance":{"type":"harness","hook":false}},{"provenance":{"type":"tool","namespace":"functions"}}]}}}"#,
                 "\n",
@@ -3313,7 +3313,7 @@ mod tests {
     fn native_shell_command_partitions_command_from_stdout_in_service_search() {
         let temp = tempdir().unwrap();
         let root = temp.path().to_path_buf();
-        let session_id = "019efd97-d602-7922-89dd-467272106505";
+        let session_id = "f1000001-0000-4000-8000-000000000001";
         let shell = "<user_shell_command>\n<command>\nprintf shell-only-command🙂 </user_shell_command> </user_shell_command>\n</command>\n<result>\nExit code: 0\nDuration: 0.0000 seconds\nOutput:\nshell-only-output🙂\n</result>\n</user_shell_command>";
         let ambiguous = "<user_shell_command>\n<command>\nprintf command\n</command>\n<result>\nExit code: 0\nDuration: 0.0000 seconds\nOutput:\nfake-produced-only\n</command>\n<result>\nExit code: 0\nDuration: 0.0000 seconds\nOutput:\nremaining stdout\n</result>\n</user_shell_command>";
         let file = root.join(format!("rollout-2026-06-25T03-04-06-{session_id}.jsonl"));
@@ -3417,7 +3417,7 @@ mod tests {
         let temp = tempdir().unwrap();
         let file = temp
             .path()
-            .join("rollout-2026-06-25T03-04-06-019efd97-d602-7922-89dd-467272106505.jsonl");
+            .join("rollout-2026-06-25T03-04-06-f1000001-0000-4000-8000-000000000001.jsonl");
         let shell = "<user_shell_command>\n<command>\nmixed-command🙂\n</command>\n<result>\nExit code: 0\nDuration: 0.0000 seconds\nOutput:\nmixed-stdout🙂\n</result>\n</user_shell_command>";
         for (shell, valid_shell) in [
             (shell.to_owned(), true),
@@ -3537,7 +3537,7 @@ mod tests {
     fn delegated_native_shell_command_is_agent_input_not_root_user_input() {
         let temp = tempdir().unwrap();
         let root = temp.path().to_path_buf();
-        let session_id = "019efd97-d602-7922-89dd-467272106505";
+        let session_id = "f1000001-0000-4000-8000-000000000001";
         let shell = "<user_shell_command>\n<command>\ndelegated-command\n</command>\n<result>\nExit code: 0\nDuration: 0.0000 seconds\nOutput:\ndelegated-output\n</result>\n</user_shell_command>";
         let file = root.join(format!("rollout-2026-06-25T03-04-06-{session_id}.jsonl"));
         let records = [
@@ -3618,12 +3618,12 @@ mod tests {
     fn request_user_input_answers_are_correlated_in_question_order_once() {
         let temp = tempdir().unwrap();
         let root = temp.path().to_path_buf();
-        let session_id = "019efd97-d602-7922-89dd-467272106505";
+        let session_id = "f1000001-0000-4000-8000-000000000001";
         let file = root.join(format!("rollout-2026-06-25T03-04-06-{session_id}.jsonl"));
         fs::write(
             &file,
             concat!(
-                r#"{"type":"session_meta","payload":{"id":"019efd97-d602-7922-89dd-467272106505","cwd":"/tmp/proj"}}"#,
+                r#"{"type":"session_meta","payload":{"id":"f1000001-0000-4000-8000-000000000001","cwd":"/tmp/proj"}}"#,
                 "\n",
                 r#"{"type":"response_item","payload":{"type":"function_call","id":"fc_question","name":"request_user_input","call_id":"call_question","arguments":"{\"questions\":[{\"id\":\"q1\",\"header\":\"First\",\"question\":\"First?\"},{\"id\":\"q2\",\"header\":\"Second\",\"question\":\"Second?\"}]}"}}"#,
                 "\n",
@@ -3855,8 +3855,8 @@ mod tests {
 
     #[test]
     fn fork_replay_edits_are_counted_only_without_an_indexed_parent_copy() {
-        let parent = "019f4a0e-d714-7cc3-8003-543a04a1a822";
-        let own = "019f5ce8-afff-76a3-86f2-174307f3fa08";
+        let parent = "f1000002-0000-4000-8000-000000000003";
+        let own = "f1000003-0000-4000-8000-000000000005";
         for (parent_present, fork_parent) in [(true, parent), (false, parent), (false, own)] {
             let dir = tempdir().unwrap();
             let parent_path = dir.path().join(format!("rollout-{parent}.jsonl"));
@@ -4592,13 +4592,13 @@ mod tests {
     fn extracts_file_edits_from_apply_patch() {
         let temp = tempdir().unwrap();
         let root = temp.path().to_path_buf();
-        let session_id = "019efd97-d602-7922-89dd-467272106505";
+        let session_id = "f1000001-0000-4000-8000-000000000001";
         let file = root.join(format!("rollout-2026-06-25T03-04-06-{session_id}.jsonl"));
         // Real codex shape: apply_patch is a custom_tool_call whose `input` is the patch.
         fs::write(
             &file,
             concat!(
-                r#"{"type":"session_meta","payload":{"id":"019efd97-d602-7922-89dd-467272106505","timestamp":"2026-06-25T07:00:00.000Z","cwd":"/p"}}"#,
+                r#"{"type":"session_meta","payload":{"id":"f1000001-0000-4000-8000-000000000001","timestamp":"2026-06-25T07:00:00.000Z","cwd":"/p"}}"#,
                 "\n",
                 r#"{"timestamp":"2026-06-25T07:00:01.000Z","type":"response_item","payload":{"type":"custom_tool_call","status":"completed","call_id":"call_1","name":"apply_patch","input":"*** Begin Patch\n*** Update File: /p/a.rs\n@@\n-old\n+new\n*** Add File: /p/b.rs\n+line1\n+line2\n*** Delete File: /p/c.rs\n*** End Patch"}}"#,
                 "\n",
@@ -4711,7 +4711,7 @@ mod tests {
         fs::create_dir_all(&codex_home).unwrap();
         let root = codex_home.join("sessions");
         fs::create_dir_all(&root).unwrap();
-        let session_id = "019efd97-d602-7922-89dd-467272106505";
+        let session_id = "f1000001-0000-4000-8000-000000000001";
         let state = codex_home.join("state_5.sqlite");
         let conn = rusqlite::Connection::open(&state).unwrap();
         conn.execute_batch(
@@ -4736,7 +4736,7 @@ mod tests {
         fs::write(
             &file,
             concat!(
-                r#"{"type":"session_meta","payload":{"id":"019efd97-d602-7922-89dd-467272106505","timestamp":"2026-06-25T07:00:00.000Z","cwd":"/repo"}}"#,
+                r#"{"type":"session_meta","payload":{"id":"f1000001-0000-4000-8000-000000000001","timestamp":"2026-06-25T07:00:00.000Z","cwd":"/repo"}}"#,
                 "\n",
                 r#"{"timestamp":"2026-06-25T07:00:01.000Z","type":"event_msg","payload":{"type":"thread_goal_updated","goal":{"objective":"ship literal search","status":"in_progress"}}}"#,
                 "\n",
@@ -4796,7 +4796,7 @@ mod tests {
     fn injected_context_is_a_harness_notice_not_tool_output() {
         let temp = tempdir().unwrap();
         let root = temp.path().to_path_buf();
-        let session = "019efd97-d602-7922-89dd-467272106505";
+        let session = "f1000001-0000-4000-8000-000000000001";
         fs::write(
             root.join(format!("rollout-2026-06-25T03-04-06-{session}.jsonl")),
             format!(
@@ -4840,7 +4840,7 @@ mod tests {
     #[test]
     fn codex_spawn_origin_is_read_from_the_source_payload() {
         let spawn = json!({
-            "source": r#"{"subagent":{"thread_spawn":{"parent_thread_id":"019f6287-88d4-71a0-a523-6f66568e4a3b","depth":1,"agent_nickname":"McClintock"}}}"#
+            "source": r#"{"subagent":{"thread_spawn":{"parent_thread_id":"f1000004-0000-4000-8000-000000000008","depth":1,"agent_nickname":"McClintock"}}}"#
         });
         // The parent is stored as its row's whole session id, so a reader comparing two
         // records sees the same string in the parent's `id` and the run's
@@ -4848,7 +4848,7 @@ mod tests {
         assert_eq!(
             codex_spawn_origin(&spawn),
             (
-                Some("codex:019f6287-88d4-71a0-a523-6f66568e4a3b".to_string()),
+                Some("codex:f1000004-0000-4000-8000-000000000008".to_string()),
                 Some("McClintock".to_string())
             )
         );
@@ -4856,7 +4856,7 @@ mod tests {
             "source": {
                 "subagent": {
                     "thread_spawn": {
-                        "parent_thread_id": "019f6287-88d4-71a0-a523-6f66568e4a3b",
+                        "parent_thread_id": "f1000004-0000-4000-8000-000000000008",
                         "agent_nickname": "McClintock"
                     }
                 }
@@ -4954,12 +4954,12 @@ mod tests {
     fn streaming_parse_output_is_stable() {
         let temp = tempdir().unwrap();
         let root = temp.path().to_path_buf();
-        let session_id = "019efd97-d602-7922-89dd-467272106505";
+        let session_id = "f1000001-0000-4000-8000-000000000001";
         let file = root.join(format!("rollout-2026-06-25T03-04-06-{session_id}.jsonl"));
         // 4 physical lines, final line has no trailing newline:
         //   1 session_meta  2 user message  3 malformed (skipped)  4 assistant (no \n)
         let content = concat!(
-            r#"{"type":"session_meta","payload":{"id":"019efd97-d602-7922-89dd-467272106505","timestamp":"2026-06-25T07:00:00.000Z","cwd":"/tmp/proj"}}"#,
+            r#"{"type":"session_meta","payload":{"id":"f1000001-0000-4000-8000-000000000001","timestamp":"2026-06-25T07:00:00.000Z","cwd":"/tmp/proj"}}"#,
             "\n",
             r#"{"timestamp":"2026-06-25T07:00:01.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"text","text":"do the thing"}]}}"#,
             "\n",
@@ -5010,7 +5010,7 @@ mod tests {
     fn non_utf8_garbage_is_diagnosed_without_aborting_the_parse() {
         let temp = tempdir().unwrap();
         let root = temp.path().to_path_buf();
-        let session_id = "019efd97-d602-7922-89dd-467272106505";
+        let session_id = "f1000001-0000-4000-8000-000000000001";
         let file = root.join(format!("rollout-2026-06-25T03-04-06-{session_id}.jsonl"));
         fs::write(&file, [b'{', 0xFF, 0xFE, b'}', b'\n']).unwrap();
 

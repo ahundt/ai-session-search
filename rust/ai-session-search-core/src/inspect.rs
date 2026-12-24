@@ -745,6 +745,66 @@ fn expand_command(hit: &MessageHit) -> Result<String> {
     ])
 }
 
+/// Selects the deterministic portion of indexed evidence used by a compact inspection.
+///
+/// Message-derived evidence is always rendered chronologically after selection. Changed-file
+/// evidence is an aggregate ordered by its file-summary query rather than message chronology.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum EvidenceWindow {
+    /// Retain at most this many aggregate evidence records from the start of the session.
+    First(NonZeroUsize),
+    /// Retain at most this many aggregate evidence records from the end of the session.
+    Last(NonZeroUsize),
+    /// Retain all evidence. This can materialize the complete session evidence set.
+    All,
+}
+
+impl EvidenceWindow {
+    /// Converts the concise CLI, MCP, config, and Python boundary convention into a typed policy.
+    ///
+    /// Positive values select [`Self::First`], negative values select [`Self::Last`], and zero
+    /// selects [`Self::All`]. `i64::MIN` is rejected because its positive magnitude is not
+    /// representable as an `i64`.
+    pub fn from_signed_items(items: i64) -> Result<Self> {
+        anyhow::ensure!(
+            items != i64::MIN,
+            "summary_items cannot be i64::MIN; use a value through -9223372036854775807 or 0 for all"
+        );
+        if items == 0 {
+            return Ok(Self::All);
+        }
+        let count = usize::try_from(items.unsigned_abs()).unwrap_or(usize::MAX);
+        let count = NonZeroUsize::new(count)
+            .ok_or_else(|| anyhow::anyhow!("summary_items magnitude must be representable"))?;
+        Ok(if items > 0 {
+            Self::First(count)
+        } else {
+            Self::Last(count)
+        })
+    }
+
+    fn limit(self) -> Option<usize> {
+        match self {
+            Self::First(limit) | Self::Last(limit) => Some(limit.get()),
+            Self::All => None,
+        }
+    }
+
+    fn message_order(self) -> MessageOrder {
+        match self {
+            Self::Last(_) => MessageOrder::NewestFirst,
+            Self::First(_) | Self::All => MessageOrder::OldestFirst,
+        }
+    }
+}
+
+impl Default for EvidenceWindow {
+    fn default() -> Self {
+        Self::Last(NonZeroUsize::new(DEFAULT_EVIDENCE_LIMIT).expect("nonzero default"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
@@ -953,64 +1013,5 @@ mod tests {
             content: content.to_string(),
             provenance: Default::default(),
         }
-    }
-}
-/// Selects the deterministic portion of indexed evidence used by a compact inspection.
-///
-/// Message-derived evidence is always rendered chronologically after selection. Changed-file
-/// evidence is an aggregate ordered by its file-summary query rather than message chronology.
-#[derive(Debug, Clone, Copy, Eq, PartialEq)]
-#[non_exhaustive]
-pub enum EvidenceWindow {
-    /// Retain at most this many aggregate evidence records from the start of the session.
-    First(NonZeroUsize),
-    /// Retain at most this many aggregate evidence records from the end of the session.
-    Last(NonZeroUsize),
-    /// Retain all evidence. This can materialize the complete session evidence set.
-    All,
-}
-
-impl EvidenceWindow {
-    /// Converts the concise CLI, MCP, config, and Python boundary convention into a typed policy.
-    ///
-    /// Positive values select [`Self::First`], negative values select [`Self::Last`], and zero
-    /// selects [`Self::All`]. `i64::MIN` is rejected because its positive magnitude is not
-    /// representable as an `i64`.
-    pub fn from_signed_items(items: i64) -> Result<Self> {
-        anyhow::ensure!(
-            items != i64::MIN,
-            "summary_items cannot be i64::MIN; use a value through -9223372036854775807 or 0 for all"
-        );
-        if items == 0 {
-            return Ok(Self::All);
-        }
-        let count = usize::try_from(items.unsigned_abs()).unwrap_or(usize::MAX);
-        let count = NonZeroUsize::new(count)
-            .ok_or_else(|| anyhow::anyhow!("summary_items magnitude must be representable"))?;
-        Ok(if items > 0 {
-            Self::First(count)
-        } else {
-            Self::Last(count)
-        })
-    }
-
-    fn limit(self) -> Option<usize> {
-        match self {
-            Self::First(limit) | Self::Last(limit) => Some(limit.get()),
-            Self::All => None,
-        }
-    }
-
-    fn message_order(self) -> MessageOrder {
-        match self {
-            Self::Last(_) => MessageOrder::NewestFirst,
-            Self::First(_) | Self::All => MessageOrder::OldestFirst,
-        }
-    }
-}
-
-impl Default for EvidenceWindow {
-    fn default() -> Self {
-        Self::Last(NonZeroUsize::new(DEFAULT_EVIDENCE_LIMIT).expect("nonzero default"))
     }
 }

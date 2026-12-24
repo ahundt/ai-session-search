@@ -115,7 +115,7 @@ fn codex_tail_matches_full_with_cross_boundary_call_output() {
     // function_call (c1) in the prefix; its function_call_output in the tail → "shell" via overlap.
     let adapter = ai_session_search::providers::codex::CodexAdapter::new(vec![]);
     let initial = concat!(
-        r#"{"type":"session_meta","payload":{"id":"019efd97-d602-7922-89dd-467272106505","timestamp":"2026-06-25T07:00:00.000Z","cwd":"/tmp/proj"}}"#,
+        r#"{"type":"session_meta","payload":{"id":"f1000001-0000-4000-8000-000000000001","timestamp":"2026-06-25T07:00:00.000Z","cwd":"/tmp/proj"}}"#,
         "\n",
         r#"{"timestamp":"2026-06-25T07:00:01.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"text","text":"do the thing"}]}}"#,
         "\n",
@@ -128,7 +128,7 @@ fn codex_tail_matches_full_with_cross_boundary_call_output() {
         r#"{"timestamp":"2026-06-25T07:00:04.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"text","text":"next thing"}]}}"#,
         "\n",
     );
-    let file = "rollout-2026-06-25T03-04-06-019efd97-d602-7922-89dd-467272106505.jsonl";
+    let file = "rollout-2026-06-25T03-04-06-f1000001-0000-4000-8000-000000000001.jsonl";
     assert_tail_matches_full(initial, appended, file, |c, p| adapter.parse_reader(c, p));
 }
 
@@ -457,9 +457,9 @@ fn codex_only_config(root: &Path, codex_root: &Path) -> Config {
     cfg
 }
 
-const CODEX_FILE: &str = "rollout-2026-06-25T03-04-06-019efd97-d602-7922-89dd-467272106505.jsonl";
+const CODEX_FILE: &str = "rollout-2026-06-25T03-04-06-f1000001-0000-4000-8000-000000000001.jsonl";
 const CODEX_INITIAL: &str = concat!(
-    r#"{"type":"session_meta","payload":{"id":"019efd97-d602-7922-89dd-467272106505","timestamp":"2026-06-25T07:00:00.000Z","cwd":"/tmp/proj"}}"#,
+    r#"{"type":"session_meta","payload":{"id":"f1000001-0000-4000-8000-000000000001","timestamp":"2026-06-25T07:00:00.000Z","cwd":"/tmp/proj"}}"#,
     "\n",
     r#"{"timestamp":"2026-06-25T07:00:01.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"text","text":"do the thing"}]}}"#,
     "\n",

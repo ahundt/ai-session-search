@@ -26,7 +26,7 @@ fn indexed_fixture() -> (tempfile::TempDir, Db) {
     let dir = tempdir().unwrap();
     let project = dir.path().join("-tmp-proj");
     fs::create_dir_all(&project).unwrap();
-    let session = "2e55571b-9383-4fbc-b84f-19bbd779ed26";
+    let session = "f1000008-0000-4000-8000-00000000000c";
     fs::write(
         project.join(format!("{session}.jsonl")),
         format!(
@@ -127,7 +127,7 @@ fn harness_notices_stay_out_of_correction_analytics() {
     let dir = tempdir().unwrap();
     let project = dir.path().join("-tmp-proj");
     fs::create_dir_all(&project).unwrap();
-    let session = "0b3fdcac-1453-4891-9c43-9f2e1a2fb8c3";
+    let session = "f1000007-0000-4000-8000-00000000000b";
     // "you forgot" is correction-shaped. One instance is the user; one is hook feedback.
     fs::write(
         project.join(format!("{session}.jsonl")),
@@ -181,7 +181,7 @@ fn unindexed_files_are_explained_by_naming_the_file_that_took_their_id() {
     fs::create_dir_all(&project).unwrap();
     // Two transcripts whose content claims the SAME session id: the second cannot be stored
     // under it, because the first already is.
-    let shared = "3f260ba5-b3b0-4e79-9488-b9832ded0835";
+    let shared = "f100000a-0000-4000-8000-00000000000e";
     for name in [shared, "aaaaaaaa-1111-2222-3333-444444444444"] {
         fs::write(
             project.join(format!("{name}.jsonl")),

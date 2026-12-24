@@ -33,6 +33,7 @@ Architecture records describe ownership and provenance; use the guides above for
 | [Capability parity](migration/capability-parity.md) | Supported capability routes |
 | [Rust/Python API architecture](migration/rust-python-api-architecture.md) | Public API boundaries and distribution contract |
 | [Provenance](migration/provenance.md) | Source histories, transformation, licensing, and credit |
+| [1.1.0 release candidates](history/changelog-1.1.0-release-candidates.md) | Changelog entries for 1.1.0rc1 to 1.1.0rc3, moved out of CHANGELOG.md |
 | [1.0.0 release candidates](history/changelog-1.0.0-release-candidates.md) | Changelog entries for 1.0.0rc1 to 1.0.0rc4, moved out of CHANGELOG.md |
 
 <!-- aise-message-search-contract:start -->

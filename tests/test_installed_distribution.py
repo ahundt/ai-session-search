@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import importlib.metadata
 import subprocess
 from pathlib import Path
 
@@ -79,3 +80,23 @@ def test_source_native_import_rejects_module_outside_source_package(
 def test_source_native_import_rejects_nonpositive_timeout(tmp_path: Path) -> None:
     with pytest.raises(verifier.InstallVerificationError, match="greater than zero"):
         verifier.verify_source_native_import(tmp_path, 0)
+
+
+def test_console_owner_rejects_same_name_from_another_install(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    metadata = tmp_path / "ai_session_search-1.1.0.dist-info"
+    metadata.mkdir()
+    (metadata / "RECORD").write_text("bin/aise,,\n", encoding="utf-8")
+    distribution = importlib.metadata.Distribution.at(metadata)
+    installed = tmp_path / "bin" / "aise"
+    installed.parent.mkdir()
+    installed.touch()
+    other = tmp_path / "aise"
+    other.touch()
+    isolated = tmp_path / "isolated" / "bin" / "aise"
+    isolated.parent.mkdir(parents=True)
+    isolated.touch()
+    monkeypatch.setattr(verifier.sysconfig, "get_path", lambda _key: str(isolated.parent))
+    verifier._verify_console_owner(installed.resolve(), distribution)
+    verifier._verify_console_owner(isolated.resolve(), distribution)
+    with pytest.raises(verifier.InstallVerificationError, match="does not belong"):
+        verifier._verify_console_owner(other.resolve(), distribution)
