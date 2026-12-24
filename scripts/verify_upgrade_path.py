@@ -518,17 +518,18 @@ def check_populated_upgrade(old: Sequence[str], executable: pathlib.Path) -> lis
 
 def check_upgrade(previous: str, executable: pathlib.Path) -> list[str]:
     """Return the problems an upgrade from ``previous`` to ``executable`` leaves behind."""
-    released = ["uvx", "--quiet", "--from", f"ai-session-search=={previous}", "aise"]
-    problems = check_populated_upgrade(released, executable)
+    # An isolated HOME can make uvx pick an older system Python and rebuild
+    # every historical sdist instead of using the published ABI3 wheels.
+    old = ["uvx", "--quiet", "--python", sys.executable, "--from", f"ai-session-search=={previous}", "aise"]
+    problems = check_populated_upgrade(old, executable)
     if previous == "1.0.0":
-        problems += check_archive_write_paths(released, executable)
-        problems += check_downgrade(released, executable)
+        problems += check_archive_write_paths(old, executable)
+        problems += check_downgrade(old, executable)
     if problems:
         return problems
     home = pathlib.Path(tempfile.mkdtemp(prefix="aise-upgrade-")).resolve()
     cleanup = True
     try:
-        old = ["uvx", "--quiet", "--from", f"ai-session-search=={previous}", "aise"]
         old_environment = _environment(home, None)
         install_help = _run([*old, "integrations", "install", "--help"], old_environment)
         clients = supported_clients(install_help.stdout)
