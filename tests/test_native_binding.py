@@ -975,7 +975,7 @@ def test_native_lifecycle_services_return_typed_rust_outcomes(
 
     status = search.index_status()
     reindex = search.reindex()
-    diagnostics = search.diagnostics()
+    diagnostics = search.doctor()
     compact = search.compact()
 
     assert status.parser_health.schema_current
@@ -1062,7 +1062,7 @@ def test_run_skill_and_search_read_only_what_people_typed_in_claude_records(
     ):
         assert not any(needle in text for text in texts), (needle, texts)
 
-    health = search.diagnostics().index_status.parser_health
+    health = search.doctor().index_status.parser_health
     assert health.parse_warnings == 1
     unrecognized = health.unrecognized_record_types
     assert [(item.provider, item.record_type, item.records, item.sessions) for item in unrecognized] == [
