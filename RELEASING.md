@@ -408,6 +408,11 @@ that file to the renderer with `--relevance-log`. Keep the database and full log
 All eight cases must run. Require Recall@10 of 1.0 and mean reciprocal rank of at least 0.5.
 If the corpus is unavailable, report the missing evidence and leave the gate closed.
 
+Choose held-out cases only after freezing the corpus, and never reuse a set whose queries have been
+read or discussed in an indexed session: the index then contains the query text itself, which counts
+as a match. Also search the same cases with the prior release's executable. Identical pages and
+scores show that the candidate did not regress; they do not open a gate that both versions fail.
+
 ## TestPyPI rehearsal
 
 crates.io has no test registry, so only the Python half can be rehearsed. The tag push rehearses
