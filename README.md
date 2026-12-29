@@ -172,8 +172,10 @@ never shows you a half-applied state.
 
 Literal and regex queries use word and trigram indexes to narrow candidates, then verify the
 requested match. A selective fragment and structural filters reduce the scan. Fuzzy search scores
-every eligible row, so narrow by project, provider, session, or date first. `--receipt-level
-summary` explains the selected query plan.
+every eligible row, so narrow by project, provider, session, or date first. It matches the query's
+letters in order, with gaps, anywhere in a message, so a misspelled word can rank unrelated messages
+above the one you want. Search for a correctly spelled fragment when you know one.
+`--receipt-level summary` explains the selected query plan.
 
 Refresh is separate from query cost: incremental reads cover appended bytes plus at most 1 MiB
 of overlap. [Whole-source fallbacks](skills/ai-session-search/references/search-costs-and-receipts.md#per-operation)
