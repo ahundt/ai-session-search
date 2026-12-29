@@ -11,7 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-## [1.1.0] - 2026-12-19
+## [1.1.0] - 2026-12-29
 
 1.1.0 keeps indexed history when an agent shortens or rewrites a transcript, finds what a person
 typed whichever role the harness stored it under, and recovers file versions by date. It adds Codex,
