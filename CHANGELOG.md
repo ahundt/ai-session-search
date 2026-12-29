@@ -14,116 +14,131 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [1.1.0] - 2026-12-29
 
 1.1.0 keeps indexed history when an agent shortens or rewrites a transcript, finds what a person
-typed whichever role the harness stored it under, and recovers file versions by date. It adds Codex,
-Pi, and Prime Agent integrations and typed Rust and Python operations. The first refresh after
-upgrading reparses every transcript, so read the upgrade notes before upgrading from 1.0.0.
+typed whichever role the harness stored it under, and recovers file versions by date. It indexes the
+`.jsonl` sessions that Gemini CLI writes and the rollouts that Codex compresses, and it registers
+its MCP server with Pi and Prime Agent. The first refresh after upgrading reparses every transcript.
 
-Stable release based on 1.1.0rc3, with the `serde_json` update under Security. The notes for the
-three release candidates, 1.1.0rc1 to 1.1.0rc3, are in
-[docs/history/changelog-1.1.0-release-candidates.md](docs/history/changelog-1.1.0-release-candidates.md).
+If you used a release candidate, see [what changed in
+each](docs/history/changelog-1.1.0-release-candidates.md).
 
 ### Upgrade notes
 
 1. Stop every running aise process, including MCP servers, before upgrading. The first writable open
    promotes the index to generation 6. A 1.0.0 process started afterwards refuses that index, but a
    1.0.0 process already running can still delete archived history.
-2. The first refresh after upgrading reparses every transcript, because every parser version
-   changes; promoting the index does not reparse anything by itself. Forked Codex, Pi, and Prime
-   Agent sessions are reconciled while that refresh holds the index writer lock.
-3. An upgraded index can keep unused pages. `aise compact` reclaims them by rebuilding the full-text
-   indexes and rewriting the database under the writer lock. It is optional and needs up to twice
-   the index size in temporary disk space.
-4. To downgrade, stop every aise process, move the index and its write-ahead-log (WAL) files aside,
-   and run 1.0.0 `aise reindex --full` to rebuild from the source transcripts. Keep the moved files
-   to retain archived history; see the [downgrade
-   steps](docs/development/installation.md#update-and-uninstall).
-5. Scripts and library callers: Changed lists the differences in `aise repeats`, `--role user`, file
-   queries, path and date filters, `aise resume`, configuration validation, MCP requests, and Rust
-   and Python calls. The CLI and MCP server are stable. The Rust and Python APIs are beta and may
-   change in a minor release, as the README, the library guide, and the crate README state.
-6. If `aise integrations install` ran more than once on this machine with 1.0.0 or a 1.1.0 release
-   candidate, it may have set up harnesses you do not use. Fixed 13 lists the commands and
-   directories that undo it.
+2. The first refresh after upgrading reparses every transcript and holds the index writer lock while
+   it runs.
+3. Update scripts that read `aise repeats` output: JSON and JSONL now return one report object with
+   the groups under `groups`. Changed 1 to 5 also affect scripts: which messages `--role user`
+   selects, the default extent of `aise files history`, path matching, and `aise resume` without a
+   terminal.
+4. If an MCP client validates responses against a saved copy of the 1.0.0 output schemas, refresh
+   that copy. `search_messages`, `get_session`, `run_skill_capability`, and `get_index_status`
+   return new fields that the 1.0.0 schemas reject.
+5. The CLI and MCP server are stable. The Rust and Python APIs are beta and can change in a minor
+   release; Changed 3 and 12 to 15 list what callers need to edit.
+6. If you ran `aise integrations install` more than once with 1.0.0 or a 1.1.0 release candidate, it
+   may have set up harnesses you do not use. Fixed 11 gives the cleanup steps.
+7. To downgrade, stop every aise process, move the index and its `-wal` and `-shm` files aside,
+   reinstall 1.0.0, and rebuild the index from the source transcripts. History that only 1.1.0 kept
+   stays in the files you moved. Follow the
+   [downgrade steps](docs/development/installation.md#update-and-uninstall), which name the index
+   path so that 1.0.0 rebuilds in the same place.
+8. Optional: an upgraded index can keep unused pages. `aise compact` reclaims them by rewriting the
+   database under the writer lock, and needs up to twice the index size in temporary disk space.
 
 ### Highlights
 
 1. History survives a rewritten transcript. When a harness shortens, rewrites, or replaces a
-   transcript file, refresh keeps the messages and file edits already in the index. Codex's
-   compressed `.jsonl.zst` rollouts are indexed too.
-2. Find what you typed. `aise messages search "deploy" --role user` and `aise skills corrections`
+   transcript file, refresh keeps the messages and file edits already in the index. Fixed 1 states
+   the limits.
+2. Search sessions that 1.0.0 could not read: Gemini CLI's `.jsonl` sessions, including its subagent
+   runs, and the `.jsonl.zst` rollouts that Codex compresses.
+3. Get common searches back sooner. On an index of 250,000 messages,
+   `aise messages search error --limit 50` takes 25 ms where 1.0.0 took 956 ms. Performance 1 has
+   the details.
+4. Find what you typed. `aise messages search "deploy" --role user` and `aise skills corrections`
    return input a person typed, including queued prompts and interactive answers that a harness
    stored under another role. Skill expansions, attached context, and history copied into Codex, Pi,
    and Prime Agent forks are left out.
-3. Recover file versions by date. `aise files history src/app.py --since 7d` lists the versions
+5. Recover file versions by date. `aise files history src/app.py --since 7d` lists the versions
    edited in the last seven days. Without `--limit` it lists every version, where 1.0.0 stopped at
    50 versions. Gemini CLI file writes, Codex shell `apply_patch` calls, and Prime Agent `ipython`
    diffs now appear in file history.
-4. Register aise with more agents. `aise integrations install` sets up Codex through a marketplace
-   plugin and Pi and Prime Agent through their own MCP registrations, and it writes MCP entries
-   where OpenCode, Zed on macOS, Kilo Code, OpenClaw, Claude Code, and Cursor read them.
+6. Use aise from more agents. `aise integrations install` now registers the MCP server with Pi and
+   Prime Agent, where 1.0.0 installed only the skill and instructions, and adds aise to Codex's
+   Plugins list. It also writes MCP entries where OpenCode, Zed on macOS, Kilo Code, OpenClaw,
+   Claude Code, and Cursor read them.
 
 ### Added
 
-1. More of each session is searchable: Claude Code attached files, edited snippets, memory and plan
-   text, and the contents of invoked skills, and Pi and Prime Agent branch summaries and compaction
-   prompt state.
-2. More harness notices, the text a harness injects into a conversation, are indexed: Codex
-   instruction snapshots, compaction and abort notices, Claude Agent SDK system text, and Gemini CLI
-   attached files. Find them with `--kinds harness-notice`.
-3. `aise doctor` and index-status reports name the record types aise does not recognize, for all
+1. Gemini CLI `.jsonl` sessions are indexed; 1.0.0 read only `.json` files. When Gemini CLI moves a
+   session from JSON to JSONL, aise keeps it as one session with its edits and original input, or
+   warns if it cannot match the two files. Subagent runs link to their parent session. `aise resume`
+   prints a `gemini --resume` command for a main session when `gemini` is on `PATH` and the recorded
+   project directory exists.
+2. Codex's compressed `.jsonl.zst` rollouts are indexed, and a session keeps its identity when Codex
+   compresses its transcript. If a rollout fails to decompress, its indexed messages stay and the
+   next refresh retries it.
+3. More of each session is searchable: Claude Code attached files, edited snippets, memory and plan
+   text, and the contents of invoked skills; files referenced in Gemini CLI prompts; Codex
+   compaction summaries; and Pi and Prime Agent branch summaries and compaction prompt state.
+4. More harness notices, the text a harness injects into a conversation, are indexed: Codex
+   instruction snapshots and abort notices, and Claude Agent SDK system text. Find them with
+   `--kinds harness-notice`.
+5. `aise doctor` and index-status reports name the record types aise does not recognize, for all
    nine providers. Claude Code reports also name attachment types.
-4. `--include-unattributed-input` on `aise skills corrections` and `aise repeats` includes queued
-   input with no recorded sender. Reports expose `unattributed_input_count` and
-   `unattributed_input_included`, and MCP `run_skill_capability` and the libraries accept the same
-   opt-in. User-role search keeps legacy queued submissions with no recorded sender, and SQL rows
-   expose input origin and delivery state. Correction categories stay fixed starter phrasings; for
-   other wording, create [custom
-   categories](skills/ai-session-search/SKILL.md#create-your-own-classification-package).
-5. `aise list` and `aise search` accept `--offset`. `aise files history` and `aise files extract`
+6. Older Claude Code transcripts do not record who sent a queued message. `--role user` searches
+   include those messages. `aise skills corrections` and `aise repeats` leave them out, report how
+   many in `unattributed_input_count`, and include them with `--include-unattributed-input`. MCP
+   `run_skill_capability` and the libraries accept the same option, and SQL rows expose input origin
+   and delivery state.
+7. `aise list` and `aise search` accept `--offset`. `aise files history` and `aise files extract`
    accept `--since`, `--until`, and `--when`, and `aise files extract --all` accepts `--limit` and
    `--offset`. File commands, corrections, stats, repeats, and MCP classification accept session and
    path exclusions.
-6. Message search accepts `--session-kinds` (alias `--session-kind`) and `--parent-session`; MCP and
+8. Message search accepts `--session-kinds` (alias `--session-kind`) and `--parent-session`; MCP and
    Python call them `session_kinds` and `parent_session_id`. A parent selects its direct children,
    even when the parent's own row is absent. `--kind` and `--session-kind` combine their values with
    those of the plural spellings, and Python `kind=` and `session_kind=` combine with `kinds=` and
    `session_kinds=` the same way.
-7. `aise show --format json|jsonl|csv|plain` returns transcript text with line counts and
-   completeness. Each structured message-search hit adds `timestamp`, which is null when unknown.
-   The response version stays at 1. Clients reading both releases should accept a missing
-   timestamp from 1.0.0. Strict MCP clients must refresh the advertised output schema on upgrade
-   because the closed 1.0.0 schema rejects the new key.
-8. MCP `get_session` focused reads accept `context_before` and `context_after`. Range reads accept
-   `role`, `limit`, `offset`, `order`, `since`, `until`, `when`, and `kinds`, including `kinds`
-   alone. The `session_metadata` of a `get_session` read includes `parent_session_id` and
-   `agent_label`.
-9. The Rust crate adds typed errors and services for read-only SQL, repeat and vocabulary reports,
-   configured session ranking, transcript windows, and resume-command arguments, with request
-   constructors and setters for the non-exhaustive types. `open_strict()` and
-   `open_strict_with_access_inputs()` reject an unrefreshed index until
-   `app.index().prepare_for_read()` applies the refresh policy; the existing open methods still read
-   an empty index. `MessageService::context_resolved` adds prefix lookup and a missing-session
-   error, while `context` keeps exact-ID lookup and an empty result for a missing session.
-10. The Python package adds `repeats()`, `vocabulary()`, `query_sql()`, `resume_command()`,
-    `transcript()`, `doctor()`, and `SessionSearch.schema()`, and classification uses
-    `run_skill(...)`. Compatible named exceptions distinguish lookup failures from argument
-    failures, and typed values support equality, representations, and `to_dict()`. Paths accept
-    `os.PathLike`, dates accept Python dates and datetimes, and session queries accept offsets and
-    shared scopes. `prepare_for_read()` applies the refresh policy, and existing-only reads refuse a
-    missing index instead of creating it. See the [library guide](docs/development/library-api.md).
-11. `aise integrations install` accepts `--harness-home`, `AI_SESSION_SEARCH_HARNESS_HOME`, and
-    `[integrations.paths]` destinations, and `--no-index-preparation` skips background indexing.
-    Codex receives a marketplace-backed MCP plugin, and Pi and Prime Agent receive native MCP
-    registrations and instructions.
-12. On Windows without the symbolic-link privilege, a preflight probe makes install copy the skill
-    instead of linking it, record each copy in its manifest, and skip executable aliases. Reinstall
-    refuses a copy you modified, and uninstall removes only copies or links that aise owns and that
-    still match, keeping a shared discovery entry until its last user is removed. Removing a Windows
-    directory link leaves the target directory's contents in place.
-13. `aise config check` validates settings without opening the index. Doctor and index status report
+9. `aise show --format json|jsonl|csv|plain` returns transcript text with line counts and
+   completeness. Each structured message-search hit adds `timestamp`, which is null when unknown;
+   the response version stays at 1, so a client that also reads 1.0.0 output must accept its
+   absence.
+10. `aise messages get` accepts `--context-before` and `--context-after` around a message, and
+    `--kinds` for a range. MCP `get_session` accepts the same as `context_before`, `context_after`,
+    and `kinds`, and its range reads also accept `role`, `limit`, `offset`, `order`, `since`,
+    `until`, and `when`. Its session metadata includes `parent_session_id` and `agent_label`. MCP
+    `list_sessions` and `search_sessions` accept `warnings_only`.
+11. The Rust crate adds typed errors and services for read-only SQL, repeat and vocabulary reports,
+    configured session ranking, transcript windows, and resume-command arguments, with request
+    constructors and setters for the non-exhaustive types. With `open_strict()` or
+    `open_strict_with_access_inputs()`, reads return `IndexNotRefreshed` until the index holds
+    sessions or has completed a refresh; call `app.index().prepare_for_read()` to apply the refresh
+    policy. The existing open methods still read an empty index. `MessageService::context_resolved`
+    adds prefix lookup and a missing-session error, while `context` keeps exact-ID lookup and an
+    empty result for a missing session.
+12. The Python package adds `repeats()`, `vocabulary()`, `query_sql()`, `resume_command()`,
+    `transcript()`, `doctor()`, `prepare_for_read()`, `SessionSearch.schema()`, and `run_skill(...)`
+    for classification. `SessionSearch(index_refresh=...)` sets the refresh policy; with it set,
+    reading an index that has never been refreshed raises `IndexNotRefreshedError` until you call
+    `prepare_for_read()`. `MessageSearchRequest` accepts `query_mode`, which must agree with the
+    method's `query_mode` when both are set. Named exceptions distinguish lookup failures from
+    argument failures, and typed values support equality, representations, and `to_dict()`. Paths
+    accept `os.PathLike`, dates accept Python dates and datetimes, and session queries accept
+    offsets and shared scopes. See the [library guide](docs/development/library-api.md).
+13. `aise integrations install` accepts `--harness-home`, `AI_SESSION_SEARCH_HARNESS_HOME`, and
+    `[integrations.paths]` destinations, and `--no-index-preparation` skips background indexing. The
+    Codex plugin comes from a marketplace that aise installs; reinstalling and uninstalling keep any
+    marketplace file you modified.
+14. On Windows without the symbolic-link privilege, install copies the skill instead of linking it
+    and skips executable aliases. Reinstalling refuses to overwrite a copy you modified, and
+    uninstalling removes only unmodified copies and links that aise owns.
+15. `aise config check` validates settings without opening the index. Doctor and index status report
     ignored keys with spelling suggestions, and doctor names the config file it selected and any
     config files in discovery locations that it did not read.
-14. Durations accept ISO 8601, compound, and spelled-out forms. Date ranges accept open intervals
+16. Durations accept ISO 8601, compound, and spelled-out forms. Date ranges accept open intervals
     and a trailing named time zone, such as `2026-01-15[Europe/Berlin]`. Structured timestamps use
     UTC `Z`, and human-readable output shows the local offset.
 
@@ -136,9 +151,9 @@ three release candidates, 1.1.0rc1 to 1.1.0rc3, are in
    as the transcript attributes it, including input stored under another role, and exclude generated
    text and mirrors (provider-recorded copies of an earlier input). Compared with 1.0.0, results can
    gain queued prompts and interactive answers and lose skill expansions, attached context, and
-   parent history copied into Codex, Pi, and Prime Agent forks. Omit `--role` on message search for
-   the complete stored content, or run `aise db query` with `WHERE role = 'user'` for rows by stored
-   role.
+   parent history copied into Codex, Pi, and Prime Agent forks. Omit `--role` to search stored text
+   from every role except harness notices, which need `--kinds harness-notice`, or run
+   `aise db query` with `WHERE role = 'user'` for rows by stored role.
 3. `aise files history FILE` returns every version by default; 1.0.0 stopped at 50. Pass
    `--limit 50` for the earlier extent. Python file queries also default to every match instead of
    50; pass `request=FileQuery(limit=50)` for the earlier page.
@@ -147,43 +162,44 @@ three release candidates, 1.1.0rc1 to 1.1.0rc3, are in
    paths accept either separator and ignore ASCII case. macOS also ignores ASCII case for Unix-style
    paths, including the directory itself. On other systems Unix-style paths are case-sensitive,
    unlike 1.0.0 descendant matching, so use the recorded case there.
-5. Library date bounds on file history and reconstruction select edits by timestamp; 1.0.0 ignored
-   them. Reconstruction replays earlier edits before selecting versions, so version numbers stay the
-   same. A one-version read returns the last version in the period and rejects an explicitly chosen
-   version outside it or a nonzero page. A multi-version read pages after replay. Omit the date
-   bounds and pass zero limit and offset for the earlier unfiltered extent.
-6. An MCP integer argument of the wrong type or out of range returns an argument error instead of
-   being defaulted or discarded; pass an integer within the parameter's bounds. `get_session`
-   rejects `summary_items` and `include` on focused or range reads; omit those summary-only options
-   there.
-7. Default discovery also reads `~/.gemini/antigravity-ide/brain` and, on macOS,
+5. When stdin or stdout is redirected, `aise resume ID` prints the native resume command and exits
+   without running it, even with `--yes`. `--dry-run` does the same in a terminal. To resume, run
+   the printed command, from the `cwd` directory if one is shown.
+6. Default discovery also reads `~/.gemini/antigravity-ide/brain` and, on macOS,
    `~/.cache/.gemini/tmp`. To keep the 1.0.0 roots, set `[providers.antigravity]`
    `paths = ["~/.gemini/antigravity-cli/brain", "~/.gemini/antigravity/brain"]` and
    `[providers.gemini-cli]` `paths = ["~/.gemini/tmp"]`.
-8. Cursor messages take the recorded turn clock, which following records inherit, instead of the
-   file modification time; a message with no clock gets a stable time derived from the file. Date
-   filters can select different rows after the first refresh.
-9. Codex Add File extraction keeps the final line feed on each added line, converts Windows line
+7. Cursor messages take the time of the turn they belong to instead of the file modification time.
+   Messages before the first recorded time take that first time, or the file's time if the
+   transcript records none when it is first indexed. Date filters can select different rows after
+   the first refresh.
+8. Codex Add File extraction keeps the final line feed on each added line, converts Windows line
    endings to line feeds, and leaves a zero-line addition empty. Remove the final line feed if an
    older consumer requires it to be absent.
-10. More public Rust structs and enums are `#[non_exhaustive]`. Build them with constructors, or
+9. Unknown ordinary configuration keys are reported and ignored instead of stopping the config from
+   loading; tables that restrict access or set search policy stay strict. Run `aise config check` to
+   reject unknown keys. Upgrading keeps an existing config without adding active keys, install
+   records keep unknown fields, and migration recovery rejects receipt formats it does not support.
+10. MCP integer arguments that 1.0.0 defaulted or discarded when they had the wrong type or were out
+    of range now return an argument error. `null` still means omitted. `get_session` rejects
+    `summary_items` and `include` on focused or range reads; omit those summary-only options there.
+11. The Gemini CLI skill link moves from `~/.gemini/skills` to the shared `~/.agents/skills`.
+    Upgrading moves the link that aise installed; update any script that names the old path.
+12. Library date bounds on file history and reconstruction select edits by timestamp; 1.0.0 ignored
+    them. Reconstruction replays earlier edits before selecting versions, so version numbers stay
+    the same. Reading one version returns the last version in the period, requires a zero `limit`
+    and `offset`, and rejects an explicit version outside the period. Reading several versions pages
+    after replay. Omit the date bounds and pass zero `limit` and `offset` for the earlier unfiltered
+    extent.
+13. Python session lists and ranked searches with no limit follow `[search].default_limit`. Pass
+    `request=SessionQuery(limit=50)` for the earlier default, or zero for every session.
+14. More public Rust structs and enums are `#[non_exhaustive]`. Build them with constructors, or
     with `T::default()` followed by field assignment or `with_*` setters, and add wildcard arms to
     matches on the enums. For example, replace a `SearchFilters { ... }` literal with
     `SearchFilters::default().with_path_prefix(dir)`.
-11. The rusqlite binding moves from 0.40 to 0.43. Rust callers of the deprecated `trigram_index`
+15. The rusqlite binding moves from 0.40 to 0.43. Rust callers of the deprecated `trigram_index`
     helpers must pass a rusqlite 0.43 `Connection`, which the crate re-exports as
     `ai_session_search::rusqlite`.
-12. Python session lists and ranked searches with no limit follow `[search].default_limit`. Pass
-    `request=SessionQuery(limit=50)` for the earlier default, or zero for every session. With no
-    `query_mode`, `search_messages()` and `search_message_batches()` follow the request's mode; pass
-    `query_mode="literal"` for the earlier override.
-13. `aise resume ID` prints the native resume command and succeeds when stdin or stdout is
-    redirected, without asking for confirmation or running it; `--dry-run` does the same in a
-    terminal. Run the printed command in a terminal to resume.
-14. Unknown ordinary configuration keys are reported and ignored instead of stopping the config from
-    loading; tables that restrict access or set search policy stay strict. Run `aise config check`
-    to reject unknown keys. Upgrading keeps an existing config without adding active keys, install
-    records keep unknown fields, and migration recovery rejects receipt formats it does not support.
 
 ### Deprecated
 
@@ -191,18 +207,17 @@ Each deprecated spelling still works. Use the replacement named in each item.
 
 1. `aise planning`: use `aise slash-commands`.
 2. `aise repeats --limit N`: use `--max-candidates N` to bound the messages examined, and
-   `--max-groups N` to bound the groups returned. `aise repeats --regex`: use
-   `--query-mode regex`.
+   `--max-groups N` to bound the groups returned. `aise repeats --regex`: use `--query-mode regex`.
 3. `aise messages timeline --regex PATTERN`: use `--grep PATTERN --query-mode regex`.
 4. `aise files cross-ref --pattern PATTERN`: use `aise files cross-ref PATTERN`.
-5. `aise show --summary`, `--summary-items`, and `--preview-chars`: use
-   `aise messages evidence ID` with the matching evidence options.
+5. `aise show --summary`, `--summary-items`, and `--preview-chars`: use `aise messages evidence ID`
+   with `--summary-items` or `--preview-chars`.
 6. `aise messages search --include raw_provider_metadata`: use `--include raw-metadata`.
    Classification `--limit 0`: use `--all-results`.
 7. MCP `get_session.message_seq`: use `seq`. `response_format=concise|detailed`: use
    `detail=compact|full`. Passing an alias and its replacement with different values fails.
-8. Python `search_sessions("")`: use `list_sessions(request)`. `diagnostics()`: use `doctor()`.
-   Both emit `DeprecationWarning`.
+8. Python `search_sessions("")`: use `list_sessions(request)`. `diagnostics()`: use `doctor()`. Both
+   emit `DeprecationWarning`.
 9. Rust low-level helpers, command-printing functions, compatibility search methods, and selector
    aliases compile with warnings; the library guide's
    [replacement table](docs/development/library-api.md#deprecated-rust-entry-points) names each
@@ -212,13 +227,11 @@ Each deprecated spelling still works. Use the replacement named in each item.
 
 1. A transcript that a harness shortened, rewrote, or replaced could lose indexed history or leave
    stale rows. Refresh now reconciles the matching rows and keeps archived messages and file edits,
-   including when a replacement has the same size and time but a different file identity. A rewrite
-   of a growing transcript is detected within its last 1 MiB; a rewrite older than that, outside the
-   head fingerprint and the overlap, still needs `aise reindex --full`.
-2. Codex discovery now reads compressed `.jsonl.zst` rollouts and keeps a session's identity when
-   its transcript switches between plain and compressed storage. A rollout that fails to decompress
-   keeps its indexed snapshot for the next refresh to retry. Discovery warns when two source names
-   normalize to the same provider path, where it used to drop one silently.
+   including when a replacement has the same size and time but a different file identity. While a
+   transcript grows, refresh notices a rewrite at its start or in the last 1 MiB it had read. After
+   a rewrite anywhere else in a growing transcript, run `aise reindex --full`.
+2. When two source file names normalized to the same stored path, discovery skipped one silently. It
+   now warns, and says to rename the files so that both can be indexed.
 3. Saved Claude Code API request copies and repeated record identities could add duplicate turns and
    edits; they no longer do. A queued submission delivered by attachment or after dequeue appears
    once, including after it is cancelled or cleared, while separate submissions of the same text
@@ -230,79 +243,72 @@ Each deprecated spelling still works. Use the replacement named in each item.
    result without `is_error: true`. A query wrapper around a whole turn marks human input; a literal
    query tag does not. When workspace resolution is ambiguous, unreadable, or over budget, the
    directory stays unset.
-5. Gemini CLI file writes and replacements, successful Codex shell `apply_patch` calls, and Prime
-   Agent `ipython` diffs were missing from file history; they are recorded now. Positional `ipython`
-   diffs stay non-replayable.
-6. Gemini CLI migration from JSON to JSONL keeps linked edits and the original input, nested
-   sessions link to their parents, and a main session with a project directory gets a
-   `gemini --resume` command. Doctor recognizes indexed members of a session family.
-7. Antigravity checkpoints are compaction records, and Antigravity system and error text are harness
-   notices instead of tool results.
-8. Literal and regex search could miss Unicode case pairs, including Cherokee, Georgian Mtavruli,
-   Osage, Adlam, and dotted capital `İ`; they match now. Rows with tied sequence or timestamp keys
-   keep a stable order, merged context keeps distinct rows that share a sequence number, and appends
-   continue after the highest stored sequence.
-9. A failed file recovery now names the first version it cannot reconstruct and the information that
-   is missing, and the earlier recoverable versions stay extractable. Extraction scoped by date
-   ignores sessions with no edit in the period before checking for ambiguity. An edit copied into a
-   Codex fork counts once only when an equivalent edit is kept in its indexed ancestry; otherwise
-   the copy stays recoverable.
-10. MCP registrations could be written where a client did not read them. Install now uses the
-    locations and formats that OpenCode, Zed on macOS, Kilo Code, OpenClaw, Claude Code, and Cursor
-    read, keeping JSONC and JSON5 comments and unrelated settings. The first ordinary command after
-    upgrading moves the entries it recognizes as its own, keeping executable paths and launch
-    arguments; `[integrations] refresh_after_upgrade = false` turns this off. An explicit install
-    regenerates launch arguments, and an entry with the same name that aise does not recognize stays
-    unchanged.
-11. A restarted MCP client could lose explicit app or harness paths; registrations now keep them.
+5. File writes and replacements in Gemini CLI sessions, successful Codex shell `apply_patch` calls,
+   and Prime Agent `ipython` diffs were missing from file history; they are recorded now. Positional
+   `ipython` diffs stay non-replayable.
+6. Antigravity checkpoints were indexed as tool results, as were its system and error messages.
+   Checkpoints are now compaction records, and the messages are harness notices.
+7. Literal and regex search could miss messages containing letters whose case SQLite's text index
+   folds differently, such as Cherokee, Georgian Mtavruli, Osage, Adlam, and dotted capital `İ`.
+   They are found now. Rows with tied sequence or timestamp keys keep a stable order, merged context
+   keeps distinct rows that share a sequence number, and appends continue after the highest stored
+   sequence.
+8. A failed file recovery now names the version that blocks it and the information that is missing.
+   `aise files extract FILE --all` still extracts the versions that can be rebuilt. Extraction
+   scoped by date ignores sessions with no edit in the period before checking for ambiguity. An edit
+   copied into a Codex fork counts once only when an equivalent edit is kept in its indexed
+   ancestry; otherwise the copy stays recoverable.
+9. MCP registrations could be written where a client did not read them. Install now uses the
+   locations and formats that OpenCode, Zed on macOS, Kilo Code, OpenClaw, Claude Code, and Cursor
+   read, keeping JSONC and JSON5 comments and unrelated settings. The first ordinary command after
+   upgrading moves the entries it recognizes as its own, keeping executable paths and launch
+   arguments; `[integrations] refresh_after_upgrade = false` turns this off. An explicit install
+   regenerates launch arguments, and an entry with the same name that aise does not recognize stays
+   unchanged.
+10. A restarted MCP client could lose explicit app or harness paths; registrations now keep them.
     Config initialization, the refresh after a package update, and `aise migrate config --cache-dir`
-    keep the selected database and cache paths. Codex marketplace reinstall and uninstall keep files
-    you modified. Install rollback and recovery refuse to follow a parent directory replaced by a
-    link and keep the recovery receipt; receipts from earlier releases do not record parent
-    locations, so they cannot detect that replacement.
-12. An index published by `aise migrate` could stay outside WAL mode. A writable open now tries to
-    convert it without waiting for the writer lock, and retries later if a writer or reader prevents
-    the conversion.
-13. A second `aise integrations install` linked the skill into `~/.gemini`, `~/.pi`, and `~/.prime`
+    keep the selected database and cache paths. Install rollback and recovery refuse to follow a
+    parent directory replaced by a link and keep the recovery receipt; receipts from earlier
+    releases do not record parent locations, so they cannot detect that replacement.
+11. A second `aise integrations install` linked the skill into `~/.gemini`, `~/.pi`, and `~/.prime`
     on machines without Gemini, Antigravity, Pi, or Prime Agent, creating those directories. A third
     run then treated those harnesses as installed: it wrote `GEMINI.md` and `AGENTS.md` instructions
     for them and registered the MCP server for Gemini and Antigravity, and in the 1.1.0 release
-    candidates also for Pi and Prime Agent. Install now detects a harness only by its own directory
-    or executable, so running it again changes nothing. Status, uninstall, and `aise skills update`
-    still find the skill links that earlier releases placed.
+    candidates also for Pi and Prime Agent. Install no longer treats the skill files it placed as a
+    sign that a harness is present, so running it again does not add harnesses you do not have.
+    Status, uninstall, and `aise skills update` still find the skill links that earlier releases
+    placed.
 
     To remove what an earlier release set up for harnesses you do not use, run
     `aise integrations uninstall --keep-aliases` with a `--client` for each of them (`codex`,
     `gemini`, `antigravity`, `pi`, `prime-agent`). Pass `codex` if you do not use Codex, even if it
     was never installed: earlier releases could record it as a user of the shared `~/.agents/skills`
-    link, which keeps that link in place.
-    Inspect any remaining directories, including hidden files, and back up anything you want to
-    keep. Remove only empty directories you no longer use. Pi and Prime Agent use `~/.pi` and
-    `~/.prime`. Gemini keeps history, sign-in data, settings and skills in `~/.gemini`.
-    Antigravity also uses `~/.gemini/config` and `~/.gemini/antigravity-cli`. Leave shared
-    directories in place.
-14. A Codex thread rewound with `thread/revert` is kept in several
+    link, which keeps that link in place. Inspect any remaining directories, including hidden files,
+    and back up anything you want to keep. Remove only empty directories you no longer use. Pi and
+    Prime Agent use `~/.pi` and `~/.prime`. Gemini keeps history, sign-in data, settings and skills
+    in `~/.gemini`. Antigravity also uses `~/.gemini/config` and `~/.gemini/antigravity-cli`. Leave
+    shared directories in place.
+12. A Codex thread rewound with `thread/revert` is kept in several
     `rollout-<time>-<thread>_<rollout>.jsonl` files. `aise doctor` reported all but one of them as
     producing no session, said their content was missing from search results, and recommended an
     `aise reindex` that left the count unchanged; it now counts every rollout of the thread as
-    indexed. Refresh reread the whole newest rollout of such a thread after every append; it now
-    reads only the appended part, and it skips the thread's unchanged rollouts. A refresh still
-    reads a rollout that changed, is new, or was last read by an older parser.
-15. Empty message-search results suggest other places to look: harness notices, tool arguments, and
-    recoverable files. MCP keeps `purpose` and `purpose_version` selectable without configured
-    search presets, and returns an argument error for an unknown purpose.
+    indexed. Refresh reread the whole newest rollout of such a thread after every append; an
+    ordinary append now rereads at most 1 MiB of earlier text, and refresh skips the thread's
+    unchanged rollouts.
+13. Empty message-search results suggest other places to look: harness notices, tool arguments, and
+    recoverable files.
 
 ### Performance
 
-1. An oldest-first content search with a limit and many candidate messages reads them in session and
-   sequence order and stops once the page is full. Searches that filter by role, message class,
-   provider, tool, or path keep the earlier plan.
-2. Literal matching skips positions that cannot begin a match before it applies Unicode case
-   folding.
-3. Fuzzy message searches reuse each matcher across more rows on machines with many cores.
-   They still score every eligible message and return results in the same order.
-4. CLI startup builds the command tree once. Message searches avoid copying temporary database
-   fields and selected tool argument strings.
+1. Oldest-first literal and regex searches with a limit stop once the page is full when many
+   messages could match, and literal matching skips text that cannot begin a match. On an index of
+   250,000 messages on an Apple silicon Mac, with the same results,
+   `aise messages search error --limit 50` went from 956 ms to 25 ms, and
+   `aise messages search "permission denied" --limit 50` from 293 ms to 96 ms. Searches that filter
+   by role, message class, provider, tool, or path do not stop early.
+2. Fuzzy message search from the CLI takes about 30% less time on a small index: 27 to 30 ms before
+   and 19 to 21 ms now with 4,096 messages. With 250,000 messages it takes about as long as before.
+   It still scores every eligible message and ranks by the same rules.
 
 ### Security
 
@@ -324,27 +330,14 @@ Each deprecated spelling still works. Use the replacement named in each item.
 
 ### For contributors
 
-1. Codex fork descendants are parsed before the SQLite write transaction opens, which shortens the
-   transaction. Inside it, aise reuses a parse when the file's size and modification time still
-   match; a descendant that changed in between, or that is selected only inside the transaction, is
-   parsed there, and one that changed again is marked for the next refresh. The CLI, MCP server,
-   TUI, and Python package hold the cross-process index writer lock while writing, so their refresh
-   time and peak memory are unchanged: a full reindex of 197 rollout files from Codex fork families
-   measured the same within run-to-run variation. A Rust caller that writes through a second
-   connection without that lock waits less. Pi and Prime Agent descendants are still parsed inside
-   the transaction.
-2. `deny.toml` records RUSTSEC-2026-0543, which reports `chrono` as unmaintained. The advisory lists
+1. `deny.toml` records RUSTSEC-2026-0543, which reports `chrono` as unmaintained. The advisory lists
    no vulnerability and no patched version, and `chrono` stays a dependency of aise's date handling,
    `rmcp`, `rusqlite`, `schemars`, and `edtf`.
-3. `migrated_open_concurrent_readers_all_succeed_and_allow_refresh` failed once with "database is
-   locked" on a Windows CI runner while each of its 32 connections waited 250 ms for the lock. They
-   now wait aise's default 5 seconds.
-4. The Rust crates no longer declare `package.homepage`, which repeated `package.repository` and
-   made Cargo 1.100 warn on every build. The Codex plugin manifest still links the repository.
-5. `Cargo.lock` moves `serde`, `serde_core`, and `serde_derive` from the yanked 1.0.229 to 1.0.230,
-   and `pin-project-lite` from the yanked 0.2.17 to 0.2.19, so `cargo install ai-session-search
-   --locked` prints no yanked-package warnings. serde 1.0.229 was yanked for a `rust-version`
-   mismatch that affects only toolchains older than Rust 1.71.
+2. The Rust crates no longer declare `package.homepage`, which repeated `package.repository` and
+   makes Cargo 1.100 warn on every build.
+3. `Cargo.lock` moves `serde`, `serde_core`, and `serde_derive` from the yanked 1.0.229 to 1.0.230,
+   and `pin-project-lite` from the yanked 0.2.17 to 0.2.19, so
+   `cargo install ai-session-search --locked` prints no yanked-package warnings.
 
 ## [1.0.0] - 2026-11-05
 
