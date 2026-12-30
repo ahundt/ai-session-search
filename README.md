@@ -253,10 +253,7 @@ was planned; `full` adds where each unpassed value came from. MCP returns the sa
 structured data.
 
 <!-- aise-message-search-contract:start -->
-See the [generated message-search
-reference](docs/README.md#generated-message-search-caller-contract) for shipped defaults, accepted
-values, and conflict rules. Run `aise messages search --describe --describe-surface cli` for active
-settings.
+See the [generated message-search reference](docs/README.md#generated-message-search-caller-contract) for shipped defaults, accepted values, and conflict rules. Run `aise messages search --describe --describe-surface cli` for active settings.
 <!-- aise-message-search-contract:end -->
 
 ## Export and analysis
