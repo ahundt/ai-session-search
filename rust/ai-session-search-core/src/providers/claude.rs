@@ -3058,7 +3058,7 @@ mod tests {
         let temp = tempdir().unwrap();
         let project = temp.path().join("-tmp-proj");
         std::fs::create_dir_all(&project).unwrap();
-        let parent = "7dc41785-a360-4c22-8db9-db6e37e9db23";
+        let parent = "f100000f-0000-4000-8000-000000000013";
         std::fs::write(
             project.join(format!("{parent}.jsonl")),
             format!(
@@ -4258,7 +4258,7 @@ mod tests {
     #[test]
     fn subagent_tool_reference_without_text_does_not_fabricate_mixed_authorship() {
         let temp = tempdir().unwrap();
-        let parent = "2eb8e351-15b9-4f06-b8f3-cf610843600a";
+        let parent = "f1000009-0000-4000-8000-00000000000d";
         let subagents = temp.path().join(parent).join("subagents");
         std::fs::create_dir_all(&subagents).unwrap();
         let path = subagents.join("agent-acompact-3d346a6bf6f19caa.jsonl");
@@ -4299,10 +4299,10 @@ mod tests {
     fn two_subagents_sharing_an_agent_id_under_different_parents_both_survive() {
         let temp = tempdir().unwrap();
         let project = temp.path().join("-tmp-proj");
-        let shared_agent = "a0e105ee7f1fe2c65";
+        let shared_agent = "a0000000000000016";
         let parents = [
-            "a2f3f693-e77f-4212-9e71-2b2331565fd4",
-            "f2c5b7c7-c4bc-4ab3-bb21-7c381637b8ce",
+            "f1000011-0000-4000-8000-000000000017",
+            "f1000012-0000-4000-8000-00000000001b",
         ];
         for parent in parents {
             let subagents = project.join(parent).join("subagents");
@@ -4379,26 +4379,26 @@ mod tests {
     #[test]
     fn a_workflow_agent_is_indexed_and_its_journal_is_not() {
         let temp = tempdir().unwrap();
-        let parent = "77f26fc7-6ca3-4a98-a8b5-32f1963941ab";
+        let parent = "f100000e-0000-4000-8000-000000000012";
         let workflow = temp
             .path()
             .join("-tmp-proj")
             .join(parent)
             .join("subagents")
             .join("workflows")
-            .join("wf_4b4d88ab-f99");
+            .join("wf_f100001d-000");
         std::fs::create_dir_all(&workflow).unwrap();
         std::fs::write(
-            workflow.join("agent-ae4f8452cb555e0bd.jsonl"),
+            workflow.join("agent-a000000000000001a.jsonl"),
             format!(
-                r#"{{"type":"user","isSidechain":true,"agentId":"ae4f8452cb555e0bd","sessionId":"{parent}","cwd":"/tmp/proj","message":{{"role":"user","content":"review the diff"}}}}
+                r#"{{"type":"user","isSidechain":true,"agentId":"a000000000000001a","sessionId":"{parent}","cwd":"/tmp/proj","message":{{"role":"user","content":"review the diff"}}}}
 "#
             ),
         )
         .unwrap();
         std::fs::write(
             workflow.join("journal.jsonl"),
-            r#"{"agentId":"ae4f8452cb555e0bd","result":"done"}
+            r#"{"agentId":"a000000000000001a","result":"done"}
 "#,
         )
         .unwrap();
@@ -4413,7 +4413,7 @@ mod tests {
         let parsed = adapter.parse(&sources[0]);
         assert_eq!(
             parsed.session.provider_session_id,
-            format!("{parent}/workflows/wf_4b4d88ab-f99/agent-ae4f8452cb555e0bd"),
+            format!("{parent}/workflows/wf_f100001d-000/agent-a000000000000001a"),
             "the workflow is what distinguishes sibling runs, so it stays in the id"
         );
         assert_eq!(
@@ -4427,19 +4427,19 @@ mod tests {
     #[test]
     fn a_subagent_sidecar_supplies_the_title_the_label_and_its_other_keys() {
         let temp = tempdir().unwrap();
-        let parent = "7e745098-c299-4cf5-bdbe-5cdb1fb5a62d";
+        let parent = "f1000010-0000-4000-8000-000000000014";
         let subagents = temp.path().join("-tmp-proj").join(parent).join("subagents");
         std::fs::create_dir_all(&subagents).unwrap();
         std::fs::write(
-            subagents.join("agent-a068fa115f7299f0c.jsonl"),
+            subagents.join("agent-a0000000000000015.jsonl"),
             format!(
-                r#"{{"type":"user","isSidechain":true,"agentId":"a068fa115f7299f0c","sessionId":"{parent}","cwd":"/tmp/proj","message":{{"role":"user","content":"Read these files in full"}}}}
+                r#"{{"type":"user","isSidechain":true,"agentId":"a0000000000000015","sessionId":"{parent}","cwd":"/tmp/proj","message":{{"role":"user","content":"Read these files in full"}}}}
 "#
             ),
         )
         .unwrap();
         std::fs::write(
-            subagents.join("agent-a068fa115f7299f0c.meta.json"),
+            subagents.join("agent-a0000000000000015.meta.json"),
             r#"{"agentType":"Explore","description":"Read cship and starship config files in full","spawnDepth":1,"model":"claude-haiku-4-5-20251001"}"#,
         )
         .unwrap();
@@ -4466,7 +4466,7 @@ mod tests {
         assert!(
             raw["metadata_path"]
                 .as_str()
-                .is_some_and(|path| path.ends_with("agent-a068fa115f7299f0c.meta.json")),
+                .is_some_and(|path| path.ends_with("agent-a0000000000000015.meta.json")),
             "the sidecar path is recorded like the desktop sidecar's: {raw}"
         );
     }
@@ -4475,13 +4475,13 @@ mod tests {
     #[test]
     fn a_subagent_without_a_sidecar_labels_itself_with_its_agent_id() {
         let temp = tempdir().unwrap();
-        let parent = "7e745098-c299-4cf5-bdbe-5cdb1fb5a62d";
+        let parent = "f1000010-0000-4000-8000-000000000014";
         let subagents = temp.path().join("-tmp-proj").join(parent).join("subagents");
         std::fs::create_dir_all(&subagents).unwrap();
         std::fs::write(
-            subagents.join("agent-a068fa115f7299f0c.jsonl"),
+            subagents.join("agent-a0000000000000015.jsonl"),
             format!(
-                r#"{{"type":"user","isSidechain":true,"agentId":"a068fa115f7299f0c","sessionId":"{parent}","cwd":"/tmp/proj","message":{{"role":"user","content":"find the caller"}}}}
+                r#"{{"type":"user","isSidechain":true,"agentId":"a0000000000000015","sessionId":"{parent}","cwd":"/tmp/proj","message":{{"role":"user","content":"find the caller"}}}}
 "#
             ),
         )
@@ -4492,7 +4492,7 @@ mod tests {
         let parsed = adapter.parse(&sources[0]);
         assert_eq!(
             parsed.session.agent_label.as_deref(),
-            Some("a068fa115f7299f0c")
+            Some("a0000000000000015")
         );
         assert_eq!(
             parsed.session.title.as_deref(),

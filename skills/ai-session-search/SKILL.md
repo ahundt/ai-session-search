@@ -2,7 +2,7 @@
 name: ai-session-search
 description: Search, recover, inspect, export, and analyze local AI coding-agent session history with AI Session Search (`aise`) across Claude Code, Claude Desktop local agent, Codex, Cursor, Antigravity, Pi coding agent, Prime Agent, Google AI Studio, and Gemini CLI. Use when asked to "find prior AI work", "recover context after compaction", "inspect tool calls or corrections", "reconstruct a file", "export a session", "analyze repeated mistakes", "search past conversations", "what did we decide last session", "resume a previous session", or turn session evidence into durable agent guidance.
 metadata:
-  version: 1.1.0-rc.3
+  version: 1.1.0
 ---
 <!-- ai-session-search-managed-skill v1 -->
 
@@ -188,7 +188,7 @@ reads one.
 aise search "database migration" --path ~/source/project --when 30d --limit 10
 aise search "flaky test" --session-kinds subagent --when 7d --limit 20
 aise list --session-kinds user --when 7d --limit 20
-aise list --parent-session claude:7e745098-c299-4cf5-bdbe-5cdb1fb5a62d
+aise list --parent-session claude:f1000010-0000-4000-8000-000000000014
 ```
 
 ### Find exact turns and their context

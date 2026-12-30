@@ -254,6 +254,8 @@ fn file_parent(path: &Path) -> &Path {
 pub(crate) enum AtomicWriteMode {
     CreateNew,
     Replace,
+    /// Losing this cache on power loss only repeats a check. Keep publication atomic.
+    ReplaceCache,
 }
 
 /// RAII-owned same-parent file staging.
@@ -274,32 +276,36 @@ impl StagedFile {
         }
     }
 
-    pub(crate) fn publish_new(mut self, destination: &Path) -> Result<()> {
-        rename_noreplace(&self.path, destination).with_context(|| {
-            format!(
-                "failed to atomically claim new destination {} from {}",
-                destination.display(),
-                self.path.display()
-            )
-        })?;
-        self.published = true;
-        sync_parent(destination).with_context(|| {
-            format!(
-                "published {} but failed to sync its parent directory; the complete destination remains present and should be verified before retrying",
-                destination.display()
-            )
-        })
+    pub(crate) fn publish_new(self, destination: &Path) -> Result<()> {
+        self.publish(destination, AtomicWriteMode::CreateNew, false)
     }
 
-    pub(crate) fn publish_replace(mut self, destination: &Path) -> Result<()> {
-        rename_replace(&self.path, destination).with_context(|| {
-            format!(
-                "failed to atomically publish {} as {}",
-                self.path.display(),
-                destination.display()
-            )
-        })?;
+    pub(crate) fn publish_replace(self, destination: &Path) -> Result<()> {
+        self.publish(destination, AtomicWriteMode::Replace, true)
+    }
+
+    fn publish(mut self, destination: &Path, mode: AtomicWriteMode, existed: bool) -> Result<()> {
+        if existed && mode != AtomicWriteMode::CreateNew {
+            rename_replace(&self.path, destination).with_context(|| {
+                format!(
+                    "failed to atomically publish {} as {}",
+                    self.path.display(),
+                    destination.display()
+                )
+            })?;
+        } else {
+            rename_noreplace(&self.path, destination).with_context(|| {
+                format!(
+                    "failed to atomically claim new destination {} from {}",
+                    destination.display(),
+                    self.path.display()
+                )
+            })?;
+        }
         self.published = true;
+        if mode == AtomicWriteMode::ReplaceCache {
+            return Ok(());
+        }
         sync_parent(destination).with_context(|| {
             format!(
                 "published {} but failed to sync its parent directory; the complete destination remains present and should be verified before retrying",
@@ -317,7 +323,7 @@ impl Drop for StagedFile {
     }
 }
 
-/// Durably publish one complete file without ever truncating the destination in place.
+/// Publish a complete file atomically. Only disposable caches may skip the durability barriers.
 pub(crate) fn atomic_write_file(
     destination: &Path,
     content: &[u8],
@@ -393,14 +399,12 @@ pub(crate) fn atomic_write_file(
     }
     file.write_all(content)
         .with_context(|| format!("failed to write staging file {}", staging.path.display()))?;
-    file.sync_all()
-        .with_context(|| format!("failed to sync staging file {}", staging.path.display()))?;
-    drop(file);
-
-    match (mode, existing_permissions.is_some()) {
-        (AtomicWriteMode::Replace, true) => staging.publish_replace(destination),
-        _ => staging.publish_new(destination),
+    if mode != AtomicWriteMode::ReplaceCache {
+        file.sync_all()
+            .with_context(|| format!("failed to sync staging file {}", staging.path.display()))?;
     }
+    drop(file);
+    staging.publish(destination, mode, existing_permissions.is_some())
 }
 
 /// RAII-owned same-parent directory staging with atomic no-replace publication.
@@ -647,6 +651,19 @@ mod tests {
 
         atomic_write_file(&destination, b"second", AtomicWriteMode::Replace).unwrap();
         assert_eq!(fs::read(&destination).unwrap(), b"second");
+    }
+
+    #[test]
+    fn cache_replacement_publishes_a_new_file_and_leaves_no_staging_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("marker");
+        atomic_write_file(&marker, b"old", AtomicWriteMode::ReplaceCache).unwrap();
+        let previous = dir.path().join("previous");
+        fs::hard_link(&marker, &previous).unwrap();
+        atomic_write_file(&marker, b"new", AtomicWriteMode::ReplaceCache).unwrap();
+        assert_eq!(fs::read(previous).unwrap(), b"old");
+        assert_eq!(fs::read(marker).unwrap(), b"new");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 
     #[cfg(unix)]

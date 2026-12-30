@@ -303,6 +303,28 @@ def test_release_body_makes_relative_links_absolute_to_the_tag(tmp_path: Path) -
     assert "Upgrade with `aise package update`" in body
 
 
+def test_release_body_joins_wrapped_lines_that_github_would_break(tmp_path: Path) -> None:
+    _write_manifests(tmp_path, "1.0.0", "1.0.0")
+    kept = "   ```toml\n   [a]\n   b = 1\n   ```\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n"
+    _write_changelog(
+        tmp_path,
+        "1.0.0",
+        body=f"A summary that\nwraps.\n\n### Fixed\n\n1. An item\n   that wraps:\n\n{kept}\n2. Next.\n",
+    )
+
+    body = release_body(tmp_path, "1.0.0")
+
+    assert body.startswith(f"A summary that wraps.\n\n### Fixed\n\n1. An item that wraps:\n\n{kept}\n2. Next.\n")
+
+
+def test_release_body_keeps_lines_that_markdown_reads_separately(tmp_path: Path) -> None:
+    _write_manifests(tmp_path, "1.0.0", "1.0.0")
+    kept = "Break here  \nnext line.\n<!-- note -->\nText.\n\n[1.0.0]: https://x.test/a\n[0.9.0]: https://x.test/b\n"
+    _write_changelog(tmp_path, "1.0.0", body=f"Summary.\n\n### Fixed\n\n{kept}")
+
+    assert kept in release_body(tmp_path, "1.0.0")
+
+
 def test_release_body_rejects_a_link_to_a_missing_file(tmp_path: Path) -> None:
     _write_manifests(tmp_path, "1.0.0", "1.0.0")
     _write_changelog(tmp_path, "1.0.0", body="See [gone](docs/gone.md).\n\n### Fixed\n\n1. A change.\n")

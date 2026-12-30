@@ -381,6 +381,11 @@ already emitted under that name**. Adding an optional field does not increment i
 reading by name is unaffected, and spending an increment on an addition teaches consumers to ignore
 the signal.
 
+The 1.1.0 timestamp is additive for readers that consume fields by name. The producer always
+emits the key, using null when unknown. A version-1 reader spanning releases treats absence and
+null alike. Strict MCP validators must use the output schema advertised by the connected build.
+Its closed result object requires the key on 1.1.0 and rejects it on 1.0.0.
+
 ### REQ007-preserve-page-identity
 
 Evidence generation, context enrichment, reference extraction, formatting, and presenter failures

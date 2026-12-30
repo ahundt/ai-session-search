@@ -673,7 +673,7 @@ mod tests {
     fn discovers_antigravity_cli_brain_transcripts() {
         let dir = tempdir().unwrap();
         let root = dir.path().join(".gemini/antigravity-cli/brain");
-        let session_dir = root.join("5976941f-b237-4440-a02c-39593889400c/.system_generated/logs");
+        let session_dir = root.join("f100000c-0000-4000-8000-000000000010/.system_generated/logs");
         fs::create_dir_all(&session_dir).unwrap();
         let log_file = session_dir.join("transcript.jsonl");
 
@@ -691,7 +691,7 @@ mod tests {
         let parsed = adapter.parse(&files[0]);
         assert_eq!(
             parsed.session.provider_session_id,
-            "5976941f-b237-4440-a02c-39593889400c"
+            "f100000c-0000-4000-8000-000000000010"
         );
         assert_eq!(parsed.session.message_count, Some(4));
         assert_eq!(parsed.messages[0].role.as_str(), "user");
@@ -952,7 +952,7 @@ mod tests {
     fn discover_prefers_full_transcript_when_both_exist() {
         let dir = tempdir().unwrap();
         let root = dir.path().join(".gemini/antigravity-cli/brain");
-        let session_dir = root.join("769b6413-3652-42c0-a7c2-3c427cc99264/.system_generated/logs");
+        let session_dir = root.join("f100000d-0000-4000-8000-000000000011/.system_generated/logs");
         fs::create_dir_all(&session_dir).unwrap();
         fs::write(session_dir.join("transcript.jsonl"), "{}\n").unwrap();
         fs::write(
@@ -971,7 +971,7 @@ mod tests {
         let parsed = adapter.parse(&files[0]);
         assert_eq!(
             parsed.session.provider_session_id,
-            "769b6413-3652-42c0-a7c2-3c427cc99264"
+            "f100000d-0000-4000-8000-000000000011"
         );
         assert!(parsed.transcript_text.contains("full transcript"));
     }

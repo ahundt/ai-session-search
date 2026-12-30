@@ -1118,7 +1118,7 @@ mod tests {
                 .join(format!("local_{label}"))
                 .join("audit.jsonl"),
             Provider::Codex => root.join(format!(
-                "rollout-2026-08-04T00-00-00-019efd97-d602-7922-89dd-46727210650{}.jsonl",
+                "rollout-2026-08-04T00-00-00-f2000000-0000-4000-8000-00000000000{}.jsonl",
                 if label == "first" { "5" } else { "6" }
             )),
             Provider::Cursor => root
@@ -1130,11 +1130,11 @@ mod tests {
             // Named the way pi names a transcript, after the session it holds. Discovery does not
             // require that, but a fixture that matches the real layout is the one worth testing.
             Provider::Pi => root.join(label).join(format!(
-                "2026-06-18T17-31-17-343Z_019edbc9-83df-72a0-a95b-64e6d810ad7{}.jsonl",
+                "2026-06-18T17-31-17-343Z_f2000000-0000-4000-8000-00000000000{}.jsonl",
                 if label == "first" { "5" } else { "6" }
             )),
             Provider::PrimeAgent => root.join(format!(
-                "019fea39-38c2-710e-8100-3624dfc0ac0{}.jsonl",
+                "f2000000-0000-4000-8000-00000000000{}.jsonl",
                 if label == "first" { "7" } else { "8" }
             )),
             Provider::AiStudio => root.join(format!("{label}.json")),

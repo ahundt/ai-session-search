@@ -57,11 +57,11 @@ fn assert_bound_to_owner(label: &str, parsed: &[(String, String)]) {
 fn codex_forked_rollouts_each_keep_a_distinct_session_id() {
     let temp = tempdir().unwrap();
     let root: PathBuf = temp.path().to_path_buf();
-    let parent = "019f4a0e-d714-7cc3-8003-543a04a1a821";
+    let parent = "f1000002-0000-4000-8000-000000000002";
     // Two forks of the same parent, plus the parent itself: the exact real-world shape.
     let forks = [
-        "019f5ce8-afff-76a3-86f2-174307f3fa07",
-        "019f5ce8-c6d9-7f03-9a54-d1b18dddba08",
+        "f1000003-0000-4000-8000-000000000004",
+        "f1000003-0000-4000-8000-000000000007",
     ];
     // path -> the session that path's file belongs to, recorded as each file is written.
     let mut owners: HashMap<PathBuf, &str> = HashMap::new();
@@ -119,8 +119,8 @@ fn claude_transcripts_each_keep_a_distinct_session_id() {
     let root: PathBuf = temp.path().to_path_buf().join("-tmp-proj");
     fs::create_dir_all(&root).unwrap();
     let ids = [
-        "2e55571b-9383-4fbc-b84f-19bbd779ed26",
-        "3f260ba5-b3b0-4e79-9488-b9832ded0835",
+        "f1000008-0000-4000-8000-00000000000c",
+        "f100000a-0000-4000-8000-00000000000e",
     ];
     // Each file's trailing record names the OTHER session, the shape that lets a last-wins
     // binding retarget a whole file onto a session it merely mentions.
@@ -163,8 +163,8 @@ fn pi_transcripts_each_keep_a_distinct_session_id() {
     let root: PathBuf = temp.path().to_path_buf();
     // Real UUID shape, so PiAdapter::extract_id resolves the filename fallback too.
     let ids = [
-        "3f260ba5-b3b0-4e79-9488-b9832ded0835",
-        "0b3fdcac-1453-4891-9c43-9f2e1a2fb8c3",
+        "f100000a-0000-4000-8000-00000000000e",
+        "f1000007-0000-4000-8000-00000000000b",
     ];
     for (i, id) in ids.iter().enumerate() {
         let other = ids[(i + 1) % ids.len()];

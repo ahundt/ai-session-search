@@ -14,6 +14,7 @@ import pathlib
 import shutil
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import threading
 import time
@@ -585,6 +586,22 @@ def verify_empty_native_index(database_path: pathlib.Path) -> None:
         raise InstallVerificationError("temporary native index was not empty")
 
 
+def _verify_console_owner(executable: pathlib.Path, distribution: importlib.metadata.Distribution) -> None:
+    # Entry-point metadata says what should exist. RECORD identifies which script
+    # belongs to the wheel even when an older executable comes first on PATH.
+    # uv run --isolated can expose the package through a cached site-packages
+    # directory and generate a fresh launcher in the active interpreter's scripts dir.
+    scripts = pathlib.Path(sysconfig.get_path("scripts")).resolve()
+    for entry in distribution.files or ():
+        if entry.name.casefold() != executable.name.casefold():
+            continue
+        if pathlib.Path(entry.locate()).resolve() == executable or executable.parent == scripts:
+            return
+    raise InstallVerificationError(
+        f"console executable on PATH does not belong to the installed distribution: {executable}"
+    )
+
+
 def verify(
     source_root: pathlib.Path,
     executable_name: str = "aise",
@@ -613,6 +630,8 @@ def verify(
     executable_path = pathlib.Path(executable).resolve()
     if _is_within(executable_path, source_root):
         raise InstallVerificationError(f"console executable resolved to source checkout: {executable_path}")
+
+    _verify_console_owner(executable_path, distribution)
 
     with tempfile.TemporaryDirectory(prefix="aise-install-smoke-") as temporary:
         root = pathlib.Path(temporary)

@@ -32,8 +32,15 @@ def load_relevance(path: Path) -> dict[str, Any]:
             if row.get("kind") == "fuzzy_relevance":
                 matches.append(row)
     if len(matches) != 1:
-        raise ValueError(f"{path}: expected exactly one fuzzy_relevance result")
-    return matches[0]
+        raise ValueError("expected exactly one fuzzy_relevance result")
+    result = matches[0]
+    if result.get("held_out_cases") != 8:
+        raise ValueError("expected all eight frozen fuzzy relevance cases")
+    for metric in ("recall_at_10", "mrr"):
+        value = result.get(metric)
+        if isinstance(value, bool) or not isinstance(value, (float, int)) or not 0 <= value <= 1:
+            raise ValueError(f"invalid fuzzy relevance {metric}")
+    return result
 
 
 def load(
@@ -94,7 +101,7 @@ def validate_sample_set(
             raise ValueError(
                 f"case {case!r} has invalid repetition indexes: {observed_indexes}"
             )
-        indexes = sorted(observed_indexes)
+        indexes = sorted(cast(list[int], observed_indexes))
         if indexes != expected_indexes:
             raise ValueError(
                 f"case {case!r} has {len(rows)} repetitions, expected {repetitions} "
@@ -142,7 +149,7 @@ def percent(before: float, after: float) -> str:
     return f"{(after - before) * 100 / before:+.1f}%"
 
 
-def metadata_lines(label: str, source: Path, run: dict[str, Any]) -> list[str]:
+def metadata_lines(label: str, run: dict[str, Any]) -> list[str]:
     metadata = run["metadata"]
     fixture = run["fixture"]
     privacy = run.get(
@@ -150,7 +157,6 @@ def metadata_lines(label: str, source: Path, run: dict[str, Any]) -> list[str]:
         {"classification": "legacy_unclassified", "publishable": False},
     )
     return [
-        f"- {label} raw data file: `{source.name}`",
         f"- {label} artifact privacy: `{privacy['classification']}` "
         f"(publishable: `{str(privacy['publishable']).lower()}`)",
         f"- {label} commit: `{metadata['commit']}` (dirty: `{str(metadata['dirty']).lower()}`)",
@@ -235,13 +241,16 @@ def relevance_lines(path: Path) -> list[str]:
     relevance = load_relevance(path)
     recall = float(relevance["recall_at_10"])
     mrr = float(relevance["mrr"])
-    passed = recall == 1.0 and mrr >= 0.5
+    passed = relevance_passed_thresholds(relevance)
+    scorer = relevance.get("scorer")
+    if scorer not in ("production", "legacy_sql"):
+        scorer = "unverified"
     return [
         "",
         "## Held-out fuzzy relevance",
         "",
-        f"- Raw benchmark log: `{path}`",
-        f"- Independently frozen held-out cases: {int(relevance['held_out_cases'])}.",
+        f"- Scorer: {scorer} (required: production).",
+        f"- Reported held-out cases: {int(relevance['held_out_cases'])}.",
         f"- Recall@10: {recall:.3f} (required: 1.000).",
         f"- Mean reciprocal rank: {mrr:.3f} (required: at least 0.500).",
         f"- Gate: {'pass' if passed else '**fail**'}.",
@@ -251,9 +260,14 @@ def relevance_lines(path: Path) -> list[str]:
 def relevance_gate(path: Path | None) -> bool:
     if path is None:
         return False
-    relevance = load_relevance(path)
+    return relevance_passed_thresholds(load_relevance(path))
+
+
+def relevance_passed_thresholds(relevance: dict[str, Any]) -> bool:
     return (
-        float(relevance["recall_at_10"]) == 1.0 and float(relevance["mrr"]) >= 0.5
+        relevance.get("scorer") == "production"
+        and float(relevance["recall_at_10"]) == 1.0
+        and float(relevance["mrr"]) >= 0.5
     )
 
 
@@ -262,6 +276,8 @@ def scaling_lines(
     candidate_scale_paths: dict[str, Path],
     baseline_build: str,
     candidate_build: str,
+    *,
+    evidence: list[dict[str, Any]] | None = None,
 ) -> list[str]:
     if not scale_paths:
         return []
@@ -278,6 +294,8 @@ def scaling_lines(
             (candidate_build, candidate_scale_paths.get(label, path)),
         ):
             run, rows = load(source, build)
+            if evidence is not None:
+                evidence.append(run)
             values = []
             for case in ("cli-exact-content", "cli-regex-content", "cli-fuzzy-content"):
                 summary = summarize(rows[case])
@@ -308,16 +326,21 @@ def render(
 ) -> str:
     baseline_run, baseline_rows = load(baseline_path, baseline_build)
     candidate_run, candidate_rows = load(candidate_path, candidate_build)
+    evidence = [baseline_run, candidate_run]
     for overlay in overlay_paths:
-        _, baseline_overlay = load(overlay, baseline_build)
-        _, candidate_overlay = load(overlay, candidate_build)
+        run, baseline_overlay = load(overlay, baseline_build)
+        evidence.append(run)
         baseline_rows.update(baseline_overlay)
+        run, candidate_overlay = load(overlay, candidate_build)
+        evidence.append(run)
         candidate_rows.update(candidate_overlay)
     for overlay in baseline_overlay_paths:
-        _, replacement = load(overlay, baseline_build)
+        run, replacement = load(overlay, baseline_build)
+        evidence.append(run)
         baseline_rows.update(replacement)
     for overlay in candidate_overlay_paths:
-        _, replacement = load(overlay, candidate_build)
+        run, replacement = load(overlay, candidate_build)
+        evidence.append(run)
         candidate_rows.update(replacement)
     shared = sorted(set(baseline_rows) & set(candidate_rows))
     if not shared:
@@ -349,7 +372,14 @@ def render(
         if relevance_path is None
         else ("pass" if relevance_passed else "fail")
     )
-    publishable = bool(candidate_run.get("artifact_privacy", {}).get("publishable"))
+    scaling = scaling_lines(
+        scale_paths, candidate_scale_paths, baseline_build, candidate_build, evidence=evidence
+    )
+    publishable = all(
+        run.get("artifact_privacy", {}).get("classification") == "portable_generated"
+        and run["artifact_privacy"].get("publishable") is True
+        for run in evidence
+    )
     decision = (
         "GO" if publishable and not semantic_mismatches and candidate_durable_mutations == 0
         and candidate_failures == 0 and relevance_passed else "NO-GO"
@@ -357,7 +387,7 @@ def render(
     lines = [
         "# AI Session Search before/after benchmark report",
         "",
-        "This file is generated only from the raw JSONL named below. Re-run the renderer with "
+        "This file is generated from the supplied benchmark evidence. Re-run the renderer with "
         "`--check` to detect any hand-edited number.",
         "",
         "## Executive decision",
@@ -371,22 +401,9 @@ def render(
         "",
         "## Reproducibility metadata",
         "",
-        *metadata_lines("Baseline", baseline_path, baseline_run),
-        *metadata_lines("Candidate", candidate_path, candidate_run),
-        *(f"- Corrected paired-case overlay file: `{path.name}`" for path in overlay_paths),
-        *(
-            f"- Corrected baseline-case overlay file: `{path.name}`"
-            for path in baseline_overlay_paths
-        ),
-        *(
-            f"- Corrected candidate-case overlay file: `{path.name}`"
-            for path in candidate_overlay_paths
-        ),
-        *(f"- Paired scale data ({label}) file: `{path.name}`" for label, path in scale_paths),
-        *(
-            f"- Candidate scale data ({label}) file: `{path.name}`"
-            for label, path in candidate_scale_paths.items()
-        ),
+        *metadata_lines("Baseline", baseline_run),
+        *metadata_lines("Candidate", candidate_run),
+        f"- Additional overlay and scale run records: {len(evidence) - 2}.",
         f"- Query manifest SHA-256: `{candidate_run['metadata']['manifest_sha256']}`",
         "",
         "## Comparable public-surface cases",
@@ -444,9 +461,7 @@ def render(
         "- Peak values are maxima of sampled process-tree observations; wall and CPU figures include "
         "the named adapter/client process where applicable.",
     ])
-    lines.extend(
-        scaling_lines(scale_paths, candidate_scale_paths, baseline_build, candidate_build)
-    )
+    lines.extend(scaling)
     if relevance_path is not None:
         lines.extend(relevance_lines(relevance_path))
     lines.extend([
@@ -455,11 +470,11 @@ def render(
         "live database. Replace the artifact paths with a new empty directory:",
         "",
         "```sh",
-        "uv run python scripts/benchmark_release.py --tier smoke --fixture generated --artifact-dir /private/tmp/aise-benchmark-smoke --baseline BASELINE_BINARY --baseline-repository BASELINE_REPOSITORY --candidate CANDIDATE_BINARY --dry-run",
-        "uv run python scripts/benchmark_release.py --tier smoke --fixture generated --artifact-dir /private/tmp/aise-benchmark-smoke --baseline BASELINE_BINARY --baseline-repository BASELINE_REPOSITORY --candidate CANDIDATE_BINARY",
-        "uv run python scripts/benchmark_release.py --tier release --fixture generated --artifact-dir /private/tmp/aise-benchmark-release --baseline BASELINE_BINARY --baseline-repository BASELINE_REPOSITORY --candidate CANDIDATE_BINARY",
-        "uv run python scripts/render_benchmark_report.py --baseline /private/tmp/aise-benchmark-release/samples.jsonl --candidate /private/tmp/aise-benchmark-release/samples.jsonl --relevance-log RELEVANCE_LOG --output REPORT_MD",
-        "uv run python scripts/render_benchmark_report.py --baseline /private/tmp/aise-benchmark-release/samples.jsonl --candidate /private/tmp/aise-benchmark-release/samples.jsonl --relevance-log RELEVANCE_LOG --output REPORT_MD --check",
+        "uv run python scripts/benchmark_release.py --tier smoke --fixture generated --artifact-dir ARTIFACT_ROOT/aise-benchmark-smoke --baseline BASELINE_BINARY --baseline-repository BASELINE_REPOSITORY --candidate CANDIDATE_BINARY --dry-run",
+        "uv run python scripts/benchmark_release.py --tier smoke --fixture generated --artifact-dir ARTIFACT_ROOT/aise-benchmark-smoke --baseline BASELINE_BINARY --baseline-repository BASELINE_REPOSITORY --candidate CANDIDATE_BINARY",
+        "uv run python scripts/benchmark_release.py --tier release --fixture generated --artifact-dir ARTIFACT_ROOT/aise-benchmark-release --baseline BASELINE_BINARY --baseline-repository BASELINE_REPOSITORY --candidate CANDIDATE_BINARY",
+        "uv run python scripts/render_benchmark_report.py --baseline ARTIFACT_ROOT/aise-benchmark-release/samples.jsonl --candidate ARTIFACT_ROOT/aise-benchmark-release/samples.jsonl --relevance-log RELEVANCE_LOG --output REPORT_MD",
+        "uv run python scripts/render_benchmark_report.py --baseline ARTIFACT_ROOT/aise-benchmark-release/samples.jsonl --candidate ARTIFACT_ROOT/aise-benchmark-release/samples.jsonl --relevance-log RELEVANCE_LOG --output REPORT_MD --check",
         "```",
         "",
         "- [SQLite WAL concurrency](https://www.sqlite.org/wal.html)",

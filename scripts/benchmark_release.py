@@ -17,6 +17,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Any, ClassVar, TypedDict
@@ -484,17 +485,7 @@ def hermetic_environment(sandbox: Path) -> dict[str, str]:
     return isolated_environment(sandbox, config=sandbox / "config.toml")
 
 
-def sample_process(
-    argv: list[str],
-    normalizations: dict[bytes, bytes] | None = None,
-    *,
-    extract_session_ids: bool = False,
-    result_json_field: str | None = None,
-    resource_json_fields: dict[str, str] | None = None,
-    environment: dict[str, str] | None = None,
-) -> dict[str, Any]:
-    started = time.perf_counter_ns()
-    child = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=environment)
+def sample_resources(child: subprocess.Popen[bytes]) -> tuple[int, int, float, int]:
     peak_rss_kib = 0
     peak_threads = 0
     peak_processes = 0
@@ -511,13 +502,38 @@ def sample_process(
         # calls cannot finish between a fixed polling interval and silently under-report peak RSS.
         if sys.platform != "darwin":
             time.sleep(0.001)
-    stdout, stderr = child.communicate()
+    return peak_rss_kib, peak_threads, cpu_seconds, peak_processes
+
+
+def sample_process(
+    argv: list[str],
+    normalizations: dict[bytes, bytes] | None = None,
+    *,
+    extract_session_ids: bool = False,
+    result_json_field: str | None = None,
+    resource_json_fields: dict[str, str] | None = None,
+    environment: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    # A child can fill either pipe before it exits. Keep sampling independent of
+    # output volume and close both private files even if the sampler fails.
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        started = time.perf_counter_ns()
+        child = subprocess.Popen(argv, stdout=out, stderr=err, env=environment)
+        try:
+            peak_rss_kib, peak_threads, cpu_seconds, peak_processes = sample_resources(child)
+        except BaseException:
+            child.kill()
+            child.wait()
+            raise
+        elapsed_ms = (time.perf_counter_ns() - started) / 1_000_000
+        out.seek(0)
+        err.seek(0)
+        stdout, stderr = out.read(), err.read()
     normalized_stdout = stdout
     normalized_stderr = stderr
     for source, replacement in sorted((normalizations or {}).items(), key=lambda item: len(item[0]), reverse=True):
         normalized_stdout = normalized_stdout.replace(source, replacement)
         normalized_stderr = normalized_stderr.replace(source, replacement)
-    elapsed_ms = (time.perf_counter_ns() - started) / 1_000_000
     semantic_result_sha256 = None
     resource_overrides: dict[str, int | float] = {}
     decoded_result = None

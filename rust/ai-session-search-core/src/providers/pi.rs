@@ -2813,7 +2813,7 @@ mod tests {
         let artifacts = temp.path().join("session-artifacts");
         fs::create_dir_all(&sessions).unwrap();
 
-        let root_id = "019fea39-38c2-710e-8100-3624dfc0ac07";
+        let root_id = "f1000005-0000-4000-8000-000000000009";
         fs::write(
             sessions.join(format!("{root_id}.jsonl")),
             format!(
