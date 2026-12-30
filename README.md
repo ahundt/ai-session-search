@@ -1,8 +1,8 @@
 # AI Session Search (`aise`)
 
-Search and recover your local AI coding-agent session history from Claude Code, Claude Desktop
-local agent, Codex, Cursor, Antigravity, Pi coding agent, Prime Agent, Google AI Studio, and
-Gemini CLI. Use one index from the CLI, an MCP server, Python, or Rust on macOS, Linux, and Windows.
+Ultra-fast Rust-based search of your local AI coding sessions, reindexing on the fly. Reads
+Claude Code, Claude Desktop, ChatGPT Codex, Cursor, Antigravity, Pi, Prime Agent,
+Google AI Studio, and Gemini CLI, on macOS, Linux, and Windows.
 
 [![PyPI](https://img.shields.io/pypi/v/ai-session-search)](https://pypi.org/project/ai-session-search/)
 [![crates.io](https://img.shields.io/crates/v/ai-session-search)](https://crates.io/crates/ai-session-search)
@@ -13,9 +13,14 @@ Gemini CLI. Use one index from the CLI, an MCP server, Python, or Rust on macOS,
 
 ## Search nine providers from one index
 
-`aise` indexes local transcripts so you can find earlier messages, recover file versions, and
-read the context around a failed run. Queries refresh the index as needed; use
-`--index-refresh existing-only` to read the index without refreshing it.
+Useful AI coding history is already on disk. It is just hard to find, and in a range of totally
+different formats.
+
+`aise` parses all nine formats into one index and searches it efficiently. Your fixes from last
+month, the files an agent overwrote, and the record of why a run failed become instantly findable.
+
+Query that index from the command line, a Rust crate, a Python package, or an MCP server your
+coding agent calls mid-conversation.
 
 ## Install
 
@@ -51,43 +56,17 @@ guidance for each detected harness; `--dry-run` previews every write.
 | Export a session to Markdown | `aise export SESSION_ID --format markdown` |
 | Check index health and effective paths | `aise doctor`, `aise config paths` |
 
-Human input includes prompts typed while the agent was busy and answers recorded through tools.
-`--role user` searches those recorded input regions across stored roles; returned context can
-contain generated text. Known prompts from a parent agent to a subagent stay outside that
-selector. Omit `--role` to search complete content.
+`--role user` finds what a person typed, including prompts queued while the agent worked and answers
+given to its questions. Omit `--role` to search the agent's text and tool output too.
 
-Claude Code conversation and attachment records supply the searchable text; saved API request
-copies do not add repeated turns or file edits. Queued Claude submissions appear once when
-delivered through a queued-command attachment or directly after a dequeue, including after an
-earlier entry was cancelled or cleared; independent same-text submissions remain distinct. Files a
-person mentions, attached file snippets, memory and plan text, and invoked skill contents are
-searchable by default.
-Injected instructions, session context, hook messages, and interrupt notices are harness notices:
-find them with `--kinds harness-notice`. `aise doctor` reports unrecognized record and attachment
-types; malformed attachments and skipped binary payloads appear as parse warnings.
+Stop-hook feedback, PreToolUse blocks, local-command caveats, and task notifications come from the
+harness, so ordinary results leave them out. They are usually why an agent stopped mid-task;
+`--kinds harness-notice` searches them.
 
-Corrections and repeats use input with evidence of a human sender, including queued input. Older
-Claude Code transcripts can omit the sender: reports count those rows as `unattributed_input_count`
-and leave them out by default. Pass `--include-unattributed-input` to include them; a program may
-have sent them. `aise repeats --format json` returns one report object with those counts and
-`groups`; `--format jsonl` returns the same object on one line.
-
-The shipped correction categories are a small starter set of fixed phrasings. They will miss
-corrections worded for the situation. To find where a session went wrong, list its recorded input
-and read it with context; use categories as a quick first filter:
-
-```bash
-aise list --path ~/source/project --when 7d --limit 10
-aise messages search "" --session-id SESSION_ID --role user --all-results --format json
-aise messages get SESSION_ID --seq 42 --context 3
-```
-
-With MCP, use `list_sessions(path_prefix="/path/to/project", when="7d", limit=10)`,
-`search_messages(session_id="SESSION_ID", role="user", all_results=true)`, then
-`get_session(session_id="SESSION_ID", seq=42, context=3)`. Read the provenance when sender
-attribution is uncertain. For a large MCP result, replace `all_results=true` with `limit=50` and
-follow `page.next_offset`. Add categories for wording you see repeatedly using the
-[skill package creation steps](skills/ai-session-search/SKILL.md#create-your-own-classification-package).
+`aise skills corrections` matches a small starter set of phrasings, so it misses corrections worded
+another way. [Add
+categories](skills/ai-session-search/SKILL.md#create-your-own-classification-package) for the
+wording you use.
 
 A subagent's full work lives in its own session; the parent may show only delegation and its result.
 `--session-kinds subagent` lists those sessions, and `--parent-session` narrows to one run's
@@ -113,20 +92,17 @@ aise files history src/app.py
 aise files extract src/app.py --restore
 ```
 
-When an empty message search prints a hint, the active query and filters found no matches.
-The hint suggests related content that may live in harness notices, decoded tool arguments, or
-file history; it does not prove that such content exists.
+`aise resume` prints the resume command without running it when stdin or stdout is redirected, or
+with `--dry-run`.
 
-`aise resume SESSION_ID` prints its command when stdin or stdout is redirected; use `--dry-run`
-to request that explicitly in a terminal.
-
-`aise COMMAND --help` lists command parameters. The [configuration reference](docs/development/configuration.md)
-and [generated caller reference](docs/README.md#generated-message-search-caller-contract) describe
-defaults and precedence. Date bounds accept ISO 8601,
+`aise COMMAND --help` lists command parameters. The [configuration
+reference](docs/development/configuration.md) and [generated caller
+reference](docs/README.md#generated-message-search-caller-contract) describe defaults and
+precedence. `--since`, `--until`, and `--when` accept ISO 8601,
 [EDTF](https://www.loc.gov/standards/datetime/), durations, and common natural-language forms,
 read in UTC unless the value names an offset or a trailing
 [RFC 9557](https://www.rfc-editor.org/rfc/rfc9557) zone such as `[Europe/Berlin]`;
-`aise dates` lists each accepted family with examples.
+`aise dates` lists examples of each.
 
 ## MCP server
 
@@ -144,45 +120,54 @@ The server exposes `search_sessions`, `search_messages`, `list_sessions`, `get_s
 `get_resume_command`, `get_index_status`, `run_skill_capability`, and `query_session_index` for
 read-only SQL.
 
-What a harness receives depends on what it can read, in the format and location it expects.
 `--client` limits the install to named harnesses, and no harness gets hooks.
 
 | Harness | Receives |
 | --- | --- |
 | Claude Code CLI/Desktop | MCP config, `CLAUDE.md` guidance, skill |
 | Claude Desktop local agent | MCP config |
-| ChatGPT Codex desktop and CLI/IDE | MCP config, managed `AGENTS.md` block, skill |
+| ChatGPT Codex desktop and CLI/IDE | MCP config, managed `AGENTS.md` block, skill, plugin |
 | OpenCode | MCP config, managed `AGENTS.md` block |
 | Gemini CLI, Antigravity App/IDE/CLI | MCP config, shared `~/.gemini/GEMINI.md` block, skill |
 | Pi 0.99.0+ | MCP config in `~/.pi/agent/mcp.json`, skill, native `AGENTS.md` guidance |
 | Prime Agent | MCP config in `~/.prime/agent/settings.json` with `type: "stdio"`, skill, native `AGENTS.md` guidance |
 | Cursor, Windsurf, VS Code, Zed, OpenClaw, KiloCode | MCP config |
 
-File recovery, export, analysis, and explicit reindexing use `aise files extract`, `aise export`,
-`aise analyze`, and `aise reindex`, or the library APIs. A query may refresh the index, writing `aise`'s own state;
-`--index-refresh existing-only` opens SQLite read-only. Tool inputs are closed schemas, so a
-misspelled field fails with its exact argument path.
+The server has no tool for file recovery, export, analysis, or explicit reindexing; use
+`aise files extract`, `aise export`, `aise analyze`, and `aise reindex`, or the library APIs. A
+query may refresh the index; `aise mcp serve --index-refresh existing-only` opens SQLite read-only.
+Tool inputs are closed schemas, so a misspelled field fails with its exact argument path.
 
 A failed install rolls back what it had already written, and when it cannot finish the rollback
 it keeps the receipt and prints the exact `aise integrations recover` command.
 `aise integrations status` reads every target under the installer's own transaction lock, so it
 never shows you a half-applied state.
 
-## Search cost
+## Speed
 
-Literal and regex queries use word and trigram indexes to narrow candidates, then verify the
-requested match. A selective fragment and structural filters reduce the scan. Fuzzy search scores
-every eligible row, so narrow by project, provider, session, or date first. It matches the query's
-letters in order, with gaps, anywhere in a message, so a misspelled word can rank unrelated messages
-above the one you want. Search for a correctly spelled fragment when you know one.
-`--receipt-level summary` explains the selected query plan.
+Measured on 2026-12-29 with aise 1.1.0 on macOS with Apple silicon, against an index of 7.8 million
+messages. Each time is the best of five runs with `--index-refresh existing-only --format json`, so
+no refresh runs. The first run of each search took 0.4 to 3 seconds.
 
-Refresh is separate from query cost: incremental reads cover appended bytes plus at most 1 MiB
-of overlap. [Whole-source fallbacks](skills/ai-session-search/references/search-costs-and-receipts.md#per-operation)
-apply to older checkpoints or parser versions, changed overlap bytes, and new records that change
-indexed rows. Use `--index-refresh before-query` to wait
-for source updates, or `existing-only` to skip refresh. See the
-[search cost reference](skills/ai-session-search/references/search-costs-and-receipts.md).
+| Command | Time |
+| --- | ---: |
+| `aise list --limit 20` | 51 ms |
+| `aise messages search "error" --limit 50` | 0.22 s |
+| `aise messages search "ECONNRESET\|socket hang" --query-mode regex --limit 50` | 0.24 s |
+| `aise messages search "permission denied" --limit 50` | 0.26 s |
+| `aise files search "*.rs" --limit 50` | 0.46 s |
+
+Fuzzy search is slower because it scores every eligible message, so narrow it by project, provider,
+session, or date first. It matches the query's letters in order, with gaps, anywhere in a message,
+so a misspelled word can rank unrelated messages above the one you want. Search for a correctly
+spelled fragment when you know one.
+
+Indexing is incremental: a refresh reads the new end of a transcript plus at most 1 MiB before it.
+[Some changes](skills/ai-session-search/references/search-costs-and-receipts.md#per-operation) need
+the whole file read again. By default a search answers from the current index, then refreshes it;
+`--index-refresh before-query` refreshes first, and `existing-only` skips the refresh. The
+[search cost reference](skills/ai-session-search/references/search-costs-and-receipts.md) covers
+query plans and `--receipt-level`.
 
 ## Providers
 
@@ -268,7 +253,10 @@ was planned; `full` adds where each unpassed value came from. MCP returns the sa
 structured data.
 
 <!-- aise-message-search-contract:start -->
-See the [generated message-search reference](docs/README.md#generated-message-search-caller-contract) for shipped defaults, accepted values, and conflict rules. Run `aise messages search --describe --describe-surface cli` for active settings.
+See the [generated message-search
+reference](docs/README.md#generated-message-search-caller-contract) for shipped defaults, accepted
+values, and conflict rules. Run `aise messages search --describe --describe-surface cli` for active
+settings.
 <!-- aise-message-search-contract:end -->
 
 ## Export and analysis
@@ -321,18 +309,16 @@ fn main() -> ai_session_search::anyhow::Result<()> {
 ```
 
 Long native operations release the GIL so other Python threads can progress. The
-application service API uses provider-neutral requests and results. Word counts are available through Python `vocabulary()` and Rust
-`AnalysisService::vocabulary`; `aise vocab` also provides index-wide word counts. The
 [library guide](docs/development/library-api.md) has the full API, feature flags, and concurrency
 semantics.
 
 ## Configuration
 
-Nothing needs configuring: with no file, every provider is enabled at its platform-default paths.
-Google AI Studio is the exception, shipping no default root, so set `[providers.aistudio].paths`
-to search it. `aise config init` writes `~/.ai-session-search/config.toml` with every setting
-commented out but the database and cache paths, so later releases' defaults keep applying to
-whatever you leave alone. `aise config example` previews it first.
+Nothing needs configuring: with no file, every provider except Google AI Studio is read from its
+platform-default paths. Set `[providers.aistudio].paths` to search AI Studio. `aise config init`
+writes `~/.ai-session-search/config.toml` with every setting commented out but the database and
+cache paths, so later releases' defaults keep applying to whatever you leave alone.
+`aise config example` previews it first, and `aise migrate config` imports legacy settings.
 
 ```bash
 aise config show      # effective settings
@@ -358,8 +344,7 @@ Search is unrestricted by default. To keep an agent out of your other projects, 
 confines it to absolute roots you list, the invocation directory, and live MCP client roots. That
 mode refuses free-form `aise db query` SQL throughout, and when no authoritative root resolves it
 fails and names the fix instead of searching wider. See
-[search access scope](docs/development/configuration.md#search-access-scope). Legacy settings
-import through `aise migrate config`.
+[search access scope](docs/development/configuration.md#search-access-scope).
 
 ## Index maintenance
 
@@ -386,11 +371,11 @@ source, so run `aise compact` against the published destination.
 | `aise list`, `search`, `show`, `resume` | Find, read, and re-enter sessions |
 | `aise messages search\|get\|timeline\|evidence` | Query normalized turns and tool evidence |
 | `aise files search\|history\|cross-ref\|extract` | Locate and reconstruct edited files |
-| `aise skills corrections`, `aise slash-commands`, `aise stats` | Deterministic message classification and indexed behavioral summaries |
+| `aise skills corrections`, `aise slash-commands`, `aise stats` | Find corrections you made, slash-command usage, and message counts |
 | `aise skills list\|show\|validate\|create\|update\|restore\|run` | Inspect, author, repair, and run skill packages |
-| `aise repeats` | Recurring phrases; `--max-candidates` bounds examined messages, `--max-groups` bounds returned groups, and `--query-mode regex` selects regex matching |
+| `aise vocab`, `aise repeats` | How often a term appears, and in how many messages (`vocab --prefix TERM` for one term); or recurring phrases |
 | `aise export` | Render one session, or publish an explicitly selected bundle |
-| `aise analyze` | Apply a validated policy and publish an immutable analysis bundle |
+| `aise analyze` | Apply an analysis policy and write the results to a new directory |
 | `aise reindex`, `compact`, `doctor` | Maintain and diagnose the index |
 | `aise migrate database\|config\|verify\|recover` | Verified, reversible migration |
 | `aise config file\|example\|init\|show\|origins\|paths\|check` | Inspect or initialize TOML configuration and resolved paths |
@@ -406,10 +391,8 @@ One Rust implementation backs the CLI, the MCP server, the Rust crate, and the P
 over one index lifecycle and one provider registry, so a new provider becomes searchable on all
 four at once.
 
-Rust owns parsing, querying, migration, and filesystem publication. Filtering by provider,
-session, path, date, role, message kind,
-tool, sequence, or canonical tool-argument JSON pointer runs inside the index, and one `--kinds`
-filter owns message-class selection.
+Rust code does the parsing, querying, migration, and file writing. Filters by provider, session,
+path, date, role, `--kinds`, tool, sequence, and tool argument run inside the index.
 
 Reconstruction holds one version at a time, so `--all` never accumulates them;
 `files extract --restore` writes a `.recovered` sibling and never overwrites; export and analysis
@@ -429,19 +412,18 @@ Installing the package never touches your configuration: no aliases, no MCP clie
 instruction files or skills, and not one transcript read. `aise integrations install` is the
 second step that does all of that, adds the `aisearch` and `ai_session_search` aliases, and
 starts building the index in the background. Run `aise doctor` afterward for readiness and
-recovery guidance. On Windows without symbolic-link privilege, skills use manifest-owned copies
-that refresh on upgrade; executable aliases are skipped. Enable Developer Mode before installing
+recovery guidance. On Windows without symbolic-link privilege, `aise` copies the skill, refreshes
+the copy on upgrade, and skips the aliases. Enable Developer Mode before installing
 if you want symbolic links instead.
 
-After an upgrade, the first ordinary `aise` command refreshes the skill and instructions it
-installed and migrates recognized MCP registrations even without a skill install, preserving
-launch arguments; explicit `aise integrations install` regenerates those arguments.
-Unrecognized entries stay unchanged and `aise integrations status` reports them; empty checks
-are recorded once per version when possible. Set `[integrations] refresh_after_upgrade = false`
-to turn automatic refresh off.
+After an upgrade, the first `aise` command refreshes the skill and instructions `aise` installed,
+and moves the MCP entries it recognizes with their launch arguments; `aise integrations install`
+regenerates those arguments. Entries `aise` does not recognize stay unchanged, and
+`aise integrations status` reports them. Set `[integrations] refresh_after_upgrade = false` to turn
+automatic refresh off.
 
-To remove it, take the integrations out before the executable, because the uninstaller is what
-knows which entries are its own:
+To uninstall `aise`, remove the integrations before the executable, because `aise` knows which
+entries are its own:
 
 ```bash
 aise integrations uninstall
