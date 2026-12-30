@@ -64,6 +64,7 @@ NOTES_HEADINGS = (
 _FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
 _BULLET = re.compile(r"^\s*[-*+] ")
 _LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)]) ")
+_OWN_LINE = re.compile(r"^\s*(?:#|\||>|<!--|\[[^\]]+\]:\s)")
 # A GitHub Release page resolves a relative link against /releases/tag/, not the repository root,
 # so a changelog link such as "docs/x.md#y" must become an absolute link to the tagged file.
 _RELATIVE_LINK = re.compile(r"\]\((?![a-zA-Z][a-zA-Z0-9+.-]*:|#)([^)\s#]+)(#[^)\s]*)?\)")
@@ -219,6 +220,30 @@ def absolute_links(notes: str, root: pathlib.Path, repository: str, version: str
     return _RELATIVE_LINK.sub(resolve, notes)
 
 
+def join_wrapped_lines(notes: str) -> str:
+    """Join source-wrapped prose, because a GitHub Release page shows each newline as a line break."""
+    joined: list[str] = []
+    fence: str | None = None
+    continues = False  # whether the previous line is prose that the next line may extend
+    for line in notes.splitlines():
+        marker = _FENCE.match(line)
+        if fence is not None or marker is not None:
+            if fence is None and marker is not None:
+                fence = marker.group(1)
+            elif fence is not None and marker is not None and marker.group(1).startswith(fence):
+                fence = None
+            joined.append(line)
+            continues = False
+            continue
+        own_line = not line.strip() or _OWN_LINE.match(line) is not None
+        if continues and not own_line and not _LIST_ITEM.match(line):
+            joined[-1] += f" {line.strip()}"
+        else:
+            joined.append(line)
+        continues = not own_line and not line.endswith("  ")  # two trailing spaces are a hard break
+    return "\n".join(joined) + "\n"
+
+
 def release_body(root: pathlib.Path, version: str) -> str:
     """Return the GitHub Release body: the changelog section plus generated install guidance.
 
@@ -235,20 +260,20 @@ def release_body(root: pathlib.Path, version: str) -> str:
         if previous is not None
         else f"[v{version}]({repository}/tree/v{version})"
     )
-    notes = absolute_links(notes, root, repository, version)
+    notes = join_wrapped_lines(absolute_links(notes, root, repository, version))
     if "-" in cargo_version:
         # aise package update offers a stable install only stable releases (update.rs).
         upgrade = (
             "This is a release candidate. `aise package update` keeps a stable install on stable "
             "releases, so install the candidate with a command below; from an earlier candidate of "
             "this release, `aise package update` moves to it. For a native archive, rerun its "
-            "installer.\n\n"
+            "install script.\n\n"
         )
     else:
         upgrade = (
             "Upgrade with `aise package update`: it finds a uv, pip, pipx, Cargo, or Homebrew "
             "install, runs that manager, and refreshes the installed skill. For a native archive, "
-            "rerun its installer.\n\n"
+            "rerun its install script.\n\n"
         )
     return (
         f"{notes}\n"
