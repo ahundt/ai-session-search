@@ -67,7 +67,7 @@ Cargo and Python distributions expose only
 - Clean builds use published dependency graphs (`uv build --no-sources`) and test
   sdist fallback explicitly. Wheels exist for every supported interpreter/platform
   so ordinary users do not unexpectedly compile Rust.
-- Release candidates include separate sanitized CycloneDX graphs for the Python
+- Releases include separate sanitized CycloneDX graphs for the Python
   runtime and both Rust packages. Machine-local path references are rejected.
 - AI Session Search is Apache-2.0; compatible third-party licenses remain intact and
   are checked as policy plus emitted as runtime inventories rather than relabeled.

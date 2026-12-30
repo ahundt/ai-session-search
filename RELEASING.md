@@ -56,7 +56,7 @@ uv run python -m scripts.verify_release_metadata --tag vX.Y.ZrcN
 
 What is published is recorded by the registries and by `git tag`, never by this file: `git tag
 --list 'v*'`, `https://crates.io/crates/ai-session-search`, and
-`https://pypi.org/project/ai-session-search/`. The working tree declares the next candidate in
+`https://pypi.org/project/ai-session-search/`. The working tree declares the next release in
 the nine locations above.
 
 ## Toolchain and compatibility
@@ -327,13 +327,33 @@ Before tagging, confirm:
   new executable. CI and `./run_ci_local.sh` check this on every change, and the publish `upgrade`
   job repeats it on the release executable; to run it alone on Linux or macOS:
   `cargo build --release --locked --bin aise && uv run --no-project python -m scripts.verify_upgrade_path --executable target/release/aise`.
-- The documentation matches this build. Render the release body with `--notes-out`, then read it,
-  `README.md`, and every guide under `docs/` the release touches as a first-time reader. Check each
-  command, flag, key, setting, and default they name against `aise <command> --help`,
-  `aise config example`, and the source, and check the documents against each other. Fix wrong,
-  stale, contradictory, or hard-to-follow text; leave working prose alone. A reviewer or agent that
-  has not seen the change catches what its author reads past. A fix is a new commit, so recheck
-  the items above against it.
+- Every public text matches this build and is as short as its facts allow. Read each file below as a
+  first-time reader, from the checkout you will tag:
+
+  | File | Where readers see it |
+  | --- | --- |
+  | Release body from `--notes-out`, built from `CHANGELOG.md` | GitHub release page |
+  | `README.md` | Repository front page, and the PyPI project page, which cannot be edited after publishing |
+  | `rust/ai-session-search-core/README.md` | crates.io and docs.rs |
+  | `skills/ai-session-search/SKILL.md` with its `references/`, and the identical copy in the crate | Users' AI tools |
+  | `description`, `keywords`, `classifiers`, `categories`, and URLs in `pyproject.toml` and `rust/ai-session-search-core/Cargo.toml` | PyPI and crates.io sidebars |
+  | `server.json` | MCP registry listing |
+  | `docs/README.md` and every guide under `docs/` the release touches | Links from the README |
+
+  Check each command, flag, key, setting, and default these texts name against
+  `aise <command> --help`, `aise config example`, and the source, and check the texts against each
+  other. Fix wrong, stale, contradictory, or hard-to-follow text; leave working prose alone. A
+  reviewer or agent that has not seen the change catches what its author reads past. A fix is a new
+  commit, so recheck the items above against it.
+- `git diff vLAST_STABLE..HEAD -- README.md` removes nothing by accident. For each deleted sentence or
+  table, find the commit that says why it went, or restore it.
+- The release body puts first what matters to the people who read the release page:
+  1. It compares this version with the last stable release. Release candidates get one link.
+  2. The opening paragraph says what aise does, what the reader gains, and what upgrading requires.
+  3. Within each heading, the items that affect the most readers come first.
+  4. Each item holds one change, starts with what the reader sees or does, and makes sense alone.
+  5. An item that mentions a risk says whether the reader must act, and gives the command.
+  6. No sentence describes how the text was written, or lists what the release does not contain.
 - The CI run on the release commit has no new warnings. A green run can still carry them, and
   deprecations surface there first. List warnings and annotations with
   `gh run view <run-id> --log | grep -iE 'warning|deprecat'` and `gh run view <run-id>`.
@@ -588,6 +608,53 @@ gh api -X POST "repos/<owner>/<repo>/actions/runs/$RID/pending_deployments" \
   -F 'environment_ids[]=<id>' -f state=approved -f comment='<version> <environment>'
 ```
 
+Before each approval, check what the comment claims, then paste it. The comment is the permanent
+record of what was verified. `<tag>` is the tag, `<sha>` the first eight characters of its commit, and
+`<kind>` is `release` or `release candidate`.
+
+1. `crates-io`: every job before it is `success` or `skipped`, and the step 3 inspection passed.
+
+   ```text
+   <tag> @ <sha> | <kind> is APPROVED for crates.io
+
+   CI, the upgrade check, and the TestPyPI install passed in this run. The artifacts match SHA256SUMS and pass release-set verification when re-checked locally.
+
+   Approving crates-io! 🎉
+   ```
+
+2. `pypi`: crates.io serves the new version with the checksum of the verified crate. crates.io rejects
+   requests without a `User-Agent`. `<crate-version>` is the Cargo spelling, such as `X.Y.Z-rc.N`.
+
+   ```bash
+   curl -s -A "release-check" "https://crates.io/api/v1/crates/ai-session-search/<crate-version>" \
+     | jq -r '.version | "\(.num) yanked=\(.yanked) \(.checksum)"'
+   shasum -a 256 /tmp/release/ai-session-search-<crate-version>.crate   # must equal the checksum
+   ```
+
+   ```text
+   <tag> @ <sha> | <kind> is APPROVED for PyPI
+
+   crates.io serves <crate-version> with the verified checksum. The wheels and sdist match the verified release set, and the Linux wheel installed from TestPyPI earlier in this run.
+
+   Approving pypi! 🎉
+   ```
+
+3. `release`: PyPI serves the wheels and sdist this run verified. The two listings must be identical.
+
+   ```bash
+   curl -s "https://pypi.org/pypi/ai-session-search/X.Y.ZrcN/json" \
+     | jq -r '.urls[] | "\(.digests.sha256)  \(.filename)"' | sort
+   grep '  ai_session_search-' /tmp/release/SHA256SUMS | sort
+   ```
+
+   ```text
+   <tag> @ <sha> | <kind> is APPROVED for the GitHub Release
+
+   crates.io and PyPI both serve this version with the files this run verified. The release notes are the reviewed changelog section.
+
+   Approving release! 🎉
+   ```
+
 **5. Demo media needs nothing per release.** The demo is one GIF in `README.md`, uploaded once by
 dragging it into the GitHub web editor, which stores it under `user-attachments` and leaves an
 `<img>` tag behind. Every release shows that same recording, and no published release carries
@@ -595,8 +662,9 @@ demo media as a release asset. Re-record it only when the CLI it shows has chang
 `uv run python tests/test_demo.py --record`, then replace the image through the web editor. The
 recording stays untracked, and `verify_release_artifacts` rejects an archive that contains one.
 
-**6. Verify the three pre-release surfaces**, per [Pre-release semantics](#pre-release-semantics).
-`gh release view vX.Y.ZrcN --json isPrerelease` is the only one a release can get wrong on its own.
+**6. Verify the pre-release status on all three surfaces**, per [Pre-release semantics](#pre-release-semantics).
+`gh release view vX.Y.Z --json isPrerelease` must be false for a stable tag and true for an `rcN`
+tag. It is the only one a release can get wrong on its own.
 
 ## Revising a published release body
 

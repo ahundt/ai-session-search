@@ -254,7 +254,7 @@ To downgrade, stop every aise process, then:
 ```bash
 set -euo pipefail
 # The index 1.1.0 uses, before anything moves.
-DB="$(aise config paths --format json | python -c 'import json, sys; print(json.load(sys.stdin)["database"])')"
+DB="$(aise config paths --format json | python3 -c 'import json, sys; print(json.load(sys.stdin)["database"])')"
 # Refuse every old archive name before moving any file, including dangling symlinks.
 for f in "$DB" "$DB-wal" "$DB-shm"; do
   if [ -e "$f.from-1.1.0" ] || [ -L "$f.from-1.1.0" ]; then
